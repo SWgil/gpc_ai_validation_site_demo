@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# 실행 중인 서비스에 실제 요청을 보내 삽입 → 검출 흐름을 확인한다.
+#
+#   로컬:       bash scripts/smoke_test.sh http://localhost:8080
+#   Cloud Run:  TOKEN=$(gcloud auth print-identity-token) bash scripts/smoke_test.sh https://<서비스 주소>
+#
+# TOKEN을 주면 Authorization 헤더에 실어 보낸다(비공개 Cloud Run 서비스 호출용).
+set -euo pipefail
+
+BASE_URL="${1:-http://localhost:8080}"
+SAMPLE="$(dirname "$0")/../samples/sample.jpg"
+OUT_DIR="$(mktemp -d)"
+AUTH=()
+if [ -n "${TOKEN:-}" ]; then AUTH=(-H "Authorization: Bearer ${TOKEN}"); fi
+
+echo "1) 상태 확인"
+curl -fsS "${AUTH[@]}" "${BASE_URL}/health"; echo
+
+echo "2) 워터마크 삽입 (메시지 1234)"
+curl -fsS "${AUTH[@]}" -F "image=@${SAMPLE}" -F "message=1234" -o "${OUT_DIR}/marked.png" "${BASE_URL}/v1/embed"
+echo "   저장: ${OUT_DIR}/marked.png"
+
+echo "3) 삽입한 이미지 검출 (detected: true, message: 1234 가 나와야 함)"
+MARKED=$(curl -fsS "${AUTH[@]}" -F "image=@${OUT_DIR}/marked.png" "${BASE_URL}/v1/detect")
+echo "   ${MARKED}"
+
+echo "4) 원본 이미지 검출 (detected: false 가 나와야 함)"
+CLEAN=$(curl -fsS "${AUTH[@]}" -F "image=@${SAMPLE}" "${BASE_URL}/v1/detect")
+echo "   ${CLEAN}"
+
+if [[ "${MARKED}" == *'"detected":true'* && "${MARKED}" == *'"message":1234'* && "${CLEAN}" == *'"detected":false'* ]]; then
+  echo "통과"
+else
+  echo "실패: 위 결과를 확인하세요" >&2
+  exit 1
+fi

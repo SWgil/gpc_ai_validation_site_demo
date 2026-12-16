@@ -1,0 +1,11 @@
+# 이미지에 넣지 않을 것들. 빌드가 빨라지고, 실수로 비밀 파일이 들어가는 일을 막는다.
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+tests
+scripts
+samples
+README.md
+.env

@@ -1,0 +1,13 @@
+# 서버 실행에 필요한 패키지. 버전을 고정해 두면 오늘 되던 빌드가 내일도 똑같이 된다.
+fastapi==0.168.1
+uvicorn==0.57.0
+python-multipart==0.0.34
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+PyWavelets==1.10.0
+Pillow==13.0.0
+
+# blind-watermark==0.4.4 는 여기 적지 않고 `pip install --no-deps`로 따로 설치한다.
+# 이 패키지가 화면 출력 기능이 든 opencv-python을 끌어오는데, 서버 컨테이너에는
+# 그에 필요한 시스템 라이브러리(libxcb 등)가 없어 import가 실패하기 때문이다.
+# 위의 opencv-python-headless가 같은 cv2 모듈을 화면 기능 없이 제공한다.

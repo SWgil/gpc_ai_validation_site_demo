@@ -1,0 +1,4 @@
+# 테스트를 돌릴 때만 필요한 패키지
+-r requirements.txt
+pytest==9.2.0
+httpx2==2.18.1
