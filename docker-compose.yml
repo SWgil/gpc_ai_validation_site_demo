@@ -1,0 +1,37 @@
+# 2단계 업로드 흐름을 Google Cloud 없이 로컬에서 돌려 보기 위한 에뮬레이터 묶음.
+#
+#   docker compose up -d                 에뮬레이터 세 개를 띄운다
+#   bash scripts/local_emulators.sh      버킷, 토픽, push 구독을 만든다
+#   (README 8-3의 환경 변수로 uvicorn 실행)
+#   docker compose down                  모두 내린다 (데이터도 함께 사라진다)
+#
+# 에뮬레이터는 권한(IAM)과 signed URL 서명을 검사하지 않는다. 그 부분은 실제 GCP에서만 확인된다.
+services:
+  firestore:
+    image: google/cloud-sdk:emulators
+    command: gcloud emulators firestore start --host-port=0.0.0.0:8085 --project=wm-local
+    ports: ["8085:8085"]
+
+  pubsub:
+    image: google/cloud-sdk:emulators
+    command: gcloud beta emulators pubsub start --host-port=0.0.0.0:8086 --project=wm-local
+    ports: ["8086:8086"]
+    extra_hosts:
+      # push 구독이 호스트에서 도는 API 서버(uvicorn)를 부를 수 있게 한다.
+      - "host.docker.internal:host-gateway"
+
+  gcs:
+    # Cloud Storage 흉내(fake-gcs-server). 파일이 올라오면 Pub/Sub 에뮬레이터의 토픽으로 알림을 보낸다.
+    image: fsouza/fake-gcs-server:latest
+    command:
+      - -scheme=http
+      - -port=4443
+      - -public-host=localhost:4443
+      - -event.pubsub-project-id=wm-local
+      - -event.pubsub-topic=wm-uploads
+      - -event.object-prefix=uploads/
+      - -event.list=finalize
+    environment:
+      PUBSUB_EMULATOR_HOST: pubsub:8086
+    ports: ["4443:4443"]
+    depends_on: [pubsub]

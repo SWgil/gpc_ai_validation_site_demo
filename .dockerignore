@@ -9,3 +9,4 @@ scripts
 samples
 README.md
 .env
+docker-compose.yml
