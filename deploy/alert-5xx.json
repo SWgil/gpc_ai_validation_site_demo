@@ -1,0 +1,24 @@
+{
+  "displayName": "watermark-api: 5xx 응답",
+  "documentation": {
+    "content": "서비스가 5xx를 내고 있다. `gcloud run services logs read watermark-api`로 로그를 본다. push 요청이 5xx면 Pub/Sub이 다시 보내다가 dead-letter로 옮긴다(README 9-7).",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "5분 동안 5xx 응답이 5건을 넘음",
+      "conditionThreshold": {
+        "filter": "resource.type = \"cloud_run_revision\" AND resource.labels.service_name = \"watermark-api\" AND metric.type = \"run.googleapis.com/request_count\" AND metric.labels.response_code_class = \"5xx\"",
+        "aggregations": [
+          {"alignmentPeriod": "300s", "perSeriesAligner": "ALIGN_SUM", "crossSeriesReducer": "REDUCE_SUM"}
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 5,
+        "duration": "0s",
+        "trigger": {"count": 1}
+      }
+    }
+  ],
+  "alertStrategy": {"autoClose": "1800s"}
+}

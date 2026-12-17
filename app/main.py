@@ -6,6 +6,7 @@
     GET  /docs       브라우저에서 눌러 볼 수 있는 API 문서(FastAPI가 자동 생성)
 
 2단계의 업로드 흐름(/v1/uploads, /v1/jobs, /internal/pubsub/push)은 app/upload_flow.py에 있다.
+3단계에서 붙은 것: 삽입에 API 키(app/security.py), 호출 제한(app/limits.py), 구조화 로그(app/logs.py).
 """
 from __future__ import annotations
 
@@ -14,12 +15,16 @@ from typing import Annotated
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
+from fastapi.security import APIKeyHeader
 
 from .config import Settings
 from .images import ImageRejected, decode_image, detection_payload
 from .jobs import JobStore
+from .limits import DailyQuota, RateLimiter, client_ip
+from .logs import TraceMiddleware, configure_logging, log_event
+from .security import PushVerifier, api_key_matches
 from .storage import UploadStorage
 from .upload_flow import build_router
 from .watermark import MAX_MESSAGE, ImageTooSmallError, WatermarkEngine
@@ -27,18 +32,44 @@ from .watermark import MAX_MESSAGE, ImageTooSmallError, WatermarkEngine
 logger = logging.getLogger("watermark")
 
 
+# /docs 화면에 "Authorize" 단추가 생겨 키를 넣고 눌러 볼 수 있다. 값 검사는 아래 require_embed_key가 한다.
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False, description="워터마크 삽입용 API 키")
+
+
 def create_app(
     settings: Settings,
     *,
     job_store: JobStore | None = None,
     upload_storage: UploadStorage | None = None,
+    push_verifier: PushVerifier | None = None,
+    daily_quota: DailyQuota | None = None,
 ) -> FastAPI:
     """서버를 만든다. `job_store`와 `upload_storage`를 주지 않으면 업로드 흐름은 꺼진 채로 뜬다."""
+    settings.validate()
     engine = WatermarkEngine(settings.secret_key, settings.false_positive_rate)
     if settings.uses_dev_key:
         logger.warning("WM_SECRET_KEY가 설정되지 않아 개발용 기본 키를 씁니다. 배포할 때는 반드시 지정하세요.")
+    if not settings.embed_api_key and not settings.on_cloud_run:
+        logger.warning("WM_EMBED_API_KEY가 없어 /v1/embed를 누구나 부를 수 있습니다. 로컬 개발에서만 이렇게 두세요.")
 
-    app = FastAPI(title="워터마크 검출 실습 API", version="0.1.0")
+    app = FastAPI(title="워터마크 검출 실습 API", version="0.3.0")
+    app.add_middleware(TraceMiddleware, project_id=settings.project_id)
+
+    limit_writes = _rate_limit(RateLimiter(settings.rate_limit_per_minute), settings, "write")
+    limit_reads = _rate_limit(RateLimiter(settings.read_rate_limit_per_minute), settings, "read")
+
+    def require_embed_key(request: Request, provided: Annotated[str | None, Depends(_api_key_header)]) -> None:
+        """삽입은 "우리 워터마크를 찍어 주는" 기능이다. 아무나 쓸 수 있으면 검출 결과가 의미를 잃는다."""
+        if not settings.embed_api_key:
+            if settings.on_cloud_run:
+                raise HTTPException(503, "삽입 기능이 꺼져 있습니다. WM_EMBED_API_KEY를 설정해야 켜집니다")
+            return  # 로컬 개발: 키 없이 열어 둔다
+        if not api_key_matches(provided, settings.embed_api_key):
+            log_event(
+                logger, logging.WARNING, "embed_denied", "API 키가 없거나 틀린 삽입 요청을 거절했습니다",
+                client_ip=client_ip(request, settings.trusted_proxy_hops),
+            )
+            raise HTTPException(401, "X-API-Key 헤더에 올바른 API 키가 필요합니다")
 
     @app.get("/health")
     def health() -> dict:
@@ -47,26 +78,63 @@ def create_app(
     # 아래 두 함수는 `async def`가 아니라 `def`다. 워터마크 계산은 CPU를 오래 쓰는 작업이라,
     # FastAPI가 별도 스레드에서 돌리도록 해야 그동안 다른 요청(/health 등)이 막히지 않는다.
 
-    @app.post("/v1/embed", response_class=Response, responses={200: {"content": {"image/png": {}}}})
-    def embed(
-        image: Annotated[UploadFile, File(description="PNG, JPEG, WebP 이미지")],
-        message: Annotated[int, Form(ge=0, le=MAX_MESSAGE, description="함께 넣을 16비트 숫자")] = 0,
-    ) -> Response:
-        pixels = _read_image(image, settings)
-        marked = _run(engine.embed, pixels, message)
-        ok, png = cv2.imencode(".png", marked)  # 무손실 PNG로 돌려준다
-        if not ok:
-            raise HTTPException(500, "결과 이미지를 만들지 못했습니다")
-        return Response(png.tobytes(), media_type="image/png", headers={"X-Watermark-Message": str(message)})
+    if settings.serves_api:
 
-    @app.post("/v1/detect")
-    def detect(image: Annotated[UploadFile, File(description="PNG, JPEG, WebP 이미지")]) -> dict:
-        pixels = _read_image(image, settings)
-        result = _run(engine.detect, pixels)
-        return detection_payload(result, pixels)
+        # 의존성은 적힌 순서대로 돈다. 호출 제한이 먼저라, 키를 이것저것 넣어 보는 요청도 횟수에 걸린다.
+        @app.post(
+            "/v1/embed",
+            response_class=Response,
+            responses={200: {"content": {"image/png": {}}}},
+            dependencies=[Depends(limit_writes), Depends(require_embed_key)],
+        )
+        def embed(
+            image: Annotated[UploadFile, File(description="PNG, JPEG, WebP 이미지")],
+            message: Annotated[int, Form(ge=0, le=MAX_MESSAGE, description="함께 넣을 16비트 숫자")] = 0,
+        ) -> Response:
+            pixels = _read_image(image, settings)
+            marked = _run(engine.embed, pixels, message)
+            ok, png = cv2.imencode(".png", marked)  # 무손실 PNG로 돌려준다
+            if not ok:
+                raise HTTPException(500, "결과 이미지를 만들지 못했습니다")
+            return Response(png.tobytes(), media_type="image/png", headers={"X-Watermark-Message": str(message)})
 
-    app.include_router(build_router(settings, engine, job_store, upload_storage))
+        @app.post("/v1/detect", dependencies=[Depends(limit_writes)])
+        def detect(image: Annotated[UploadFile, File(description="PNG, JPEG, WebP 이미지")]) -> dict:
+            pixels = _read_image(image, settings)
+            result = _run(engine.detect, pixels)
+            return detection_payload(result, pixels)
+
+    app.include_router(
+        build_router(
+            settings,
+            engine,
+            job_store,
+            upload_storage,
+            push_verifier=push_verifier,
+            daily_quota=daily_quota,
+            limit_writes=limit_writes,
+            limit_reads=limit_reads,
+        )
+    )
     return app
+
+
+def _rate_limit(limiter: RateLimiter, settings: Settings, kind: str):
+    """경로에 `dependencies=[Depends(...)]`로 붙이는 호출 제한. 넘으면 429와 Retry-After(초)를 돌려준다."""
+
+    def dependency(request: Request) -> None:
+        address = client_ip(request, settings.trusted_proxy_hops)
+        wait = limiter.check(address)
+        if wait:
+            log_event(
+                logger, logging.WARNING, "rate_limited", "호출 제한에 걸린 요청을 거절했습니다",
+                client_ip=address, kind=kind, path=request.url.path,
+            )
+            raise HTTPException(
+                429, f"요청이 너무 많습니다. {wait}초 뒤에 다시 시도해 주세요", headers={"Retry-After": str(wait)}
+            )
+
+    return dependency
 
 
 def _run(func, *args):
@@ -87,9 +155,9 @@ def _read_image(upload: UploadFile, settings: Settings) -> np.ndarray:
 
 
 def _app_from_environment() -> FastAPI:
-    # 표준 출력으로 나간 로그는 Cloud Run이 Cloud Logging에 모아 준다.
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     settings = Settings.from_env()
+    # 표준 출력으로 나간 로그는 Cloud Run이 Cloud Logging에 모아 준다. Cloud Run 위에서는 JSON으로 쓴다.
+    configure_logging(settings.log_format)
     if not settings.upload_flow_enabled:
         return create_app(settings)
     # Google Cloud 라이브러리는 업로드 흐름을 켰을 때만 불러온다. 1단계만 쓸 때는 필요 없고 시작도 빨라진다.

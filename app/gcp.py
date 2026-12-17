@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import google.auth
 from google.api_core.exceptions import NotFound
@@ -18,6 +18,7 @@ from google.cloud import firestore, storage
 
 from .config import Settings
 from .jobs import PENDING, Job
+from .security import GooglePushVerifier
 from .storage import ObjectMissing, ObjectTooLarge, SignedUpload
 
 _CLOUD_PLATFORM = "https://www.googleapis.com/auth/cloud-platform"
@@ -57,6 +58,36 @@ def _finish_if_pending(transaction, reference, changes: dict) -> bool:
     if not snapshot.exists or snapshot.get("status") != PENDING:
         return False
     transaction.update(reference, changes)
+    return True
+
+
+class FirestoreDailyQuota:
+    """하루 사용량을 `<컬렉션>/<이름>-<날짜>` 문서 하나에 센다.
+
+    인스턴스가 여러 개여도 같은 문서를 보므로 전체 상한이 지켜진다.
+    요청 하나에 읽기 1번과 쓰기 1번이 더 든다(한도에 닿은 뒤로는 읽기만).
+    """
+
+    def __init__(self, client: firestore.Client, collection: str = "usage", retention_days: int = 7):
+        self._client = client
+        self._collection = client.collection(collection)
+        self._retention = timedelta(days=retention_days)
+
+    def consume(self, name: str, day: str, limit: int) -> bool:
+        reference = self._collection.document(f"{name}-{day}")
+        # 지난 날짜의 문서는 필요 없다. 작업 문서처럼 expire_at을 적어 두면 TTL 정책이 지운다(README 9-4).
+        expire_at = datetime.now(UTC) + self._retention
+        return _count_up_to(self._client.transaction(), reference, limit, expire_at)
+
+
+@firestore.transactional
+def _count_up_to(transaction, reference, limit: int, expire_at: datetime) -> bool:
+    # "읽고 → 비교하고 → 쓰기"를 트랜잭션으로 묶어야 두 인스턴스가 동시에 마지막 한 자리를 가져가지 못한다.
+    snapshot = reference.get(transaction=transaction)
+    count = snapshot.get("count") if snapshot.exists else 0
+    if count >= limit:
+        return False
+    transaction.set(reference, {"count": count + 1, "expire_at": expire_at})
     return True
 
 
@@ -151,5 +182,14 @@ def build_backends(settings: Settings) -> dict:
         credentials, project = google.auth.default(scopes=[_CLOUD_PLATFORM])
         client = storage.Client(project=project, credentials=credentials)
         upload_storage = GcsUploadStorage(client, settings.upload_bucket, credentials)
-    job_store = FirestoreJobStore(firestore.Client(), settings.jobs_collection)
-    return {"job_store": job_store, "upload_storage": upload_storage}
+    database = firestore.Client()
+    backends = {
+        "job_store": FirestoreJobStore(database, settings.jobs_collection),
+        "upload_storage": upload_storage,
+        "daily_quota": FirestoreDailyQuota(database, settings.usage_collection, settings.job_retention_days),
+    }
+    if settings.push_auth_configured:
+        backends["push_verifier"] = GooglePushVerifier(
+            settings.push_audience, settings.push_service_account, signature_mode=settings.push_signature
+        )
+    return backends

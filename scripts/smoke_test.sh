@@ -4,14 +4,18 @@
 #   로컬:       bash scripts/smoke_test.sh http://localhost:8080
 #   Cloud Run:  TOKEN=$(gcloud auth print-identity-token) bash scripts/smoke_test.sh https://<서비스 주소>
 #
+#   3단계부터:  API_KEY=<삽입용 API 키> bash scripts/smoke_test.sh https://<서비스 주소>
+#
 # TOKEN을 주면 Authorization 헤더에 실어 보낸다(비공개 Cloud Run 서비스 호출용).
+# API_KEY를 주면 X-API-Key 헤더에 실어 보낸다(서버에 WM_EMBED_API_KEY가 설정돼 있을 때 삽입에 필요).
 set -euo pipefail
 
 BASE_URL="${1:-http://localhost:8080}"
 SAMPLE="$(dirname "$0")/../samples/sample.jpg"
 OUT_DIR="$(mktemp -d)"
 AUTH=()
-if [ -n "${TOKEN:-}" ]; then AUTH=(-H "Authorization: Bearer ${TOKEN}"); fi
+if [ -n "${TOKEN:-}" ]; then AUTH+=(-H "Authorization: Bearer ${TOKEN}"); fi
+if [ -n "${API_KEY:-}" ]; then AUTH+=(-H "X-API-Key: ${API_KEY}"); fi
 
 echo "1) 상태 확인"
 curl -fsS "${AUTH[@]}" "${BASE_URL}/health"; echo

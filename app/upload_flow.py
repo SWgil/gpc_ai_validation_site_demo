@@ -1,4 +1,4 @@
-"""2단계: 업로드 흐름.
+"""2단계: 업로드 흐름. (3단계에서 호출 제한과 push 요청 검증이 붙었다)
 
     POST /v1/uploads           작업을 만들고, 파일을 Cloud Storage에 직접 올릴 주소(signed URL)를 준다
     (클라이언트가 그 주소로 PUT)
@@ -13,15 +13,19 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, HTTPException, Response
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
 from pydantic import BaseModel
 
 from .config import Settings
 from .images import ImageRejected, decode_image, detection_payload, too_large_error
 from .jobs import DONE, FAILED, PENDING, Job, JobStore
+from .limits import DailyQuota
+from .logs import log_event
+from .security import PushAuthError, PushVerifier
 from .storage import ObjectMissing, ObjectTooLarge, UploadStorage
 from .watermark import ImageTooSmallError, WatermarkEngine
 
@@ -42,25 +46,57 @@ def build_router(
     engine: WatermarkEngine,
     store: JobStore | None,
     storage: UploadStorage | None,
+    *,
+    push_verifier: PushVerifier | None = None,
+    daily_quota: DailyQuota | None = None,
+    limit_writes: Callable[..., None],
+    limit_reads: Callable[..., None],
 ) -> APIRouter:
     router = APIRouter()
+    if settings.serves_api:
+        _add_api_routes(router, settings, store, storage, daily_quota, limit_writes, limit_reads)
+    if settings.serves_worker:
+        _add_worker_routes(router, settings, engine, store, storage, push_verifier)
+    return router
 
-    def backends() -> tuple[JobStore, UploadStorage]:
-        if store is None or storage is None:
-            raise HTTPException(
-                503, "업로드 흐름이 꺼져 있습니다. WM_UPLOAD_BUCKET 환경 변수에 버킷 이름을 지정해야 합니다"
-            )
-        return store, storage
 
-    @router.post("/v1/uploads", status_code=201)
+def _backends(store: JobStore | None, storage: UploadStorage | None) -> tuple[JobStore, UploadStorage]:
+    if store is None or storage is None:
+        raise HTTPException(
+            503, "업로드 흐름이 꺼져 있습니다. WM_UPLOAD_BUCKET 환경 변수에 버킷 이름을 지정해야 합니다"
+        )
+    return store, storage
+
+
+def _add_api_routes(
+    router: APIRouter,
+    settings: Settings,
+    store: JobStore | None,
+    storage: UploadStorage | None,
+    daily_quota: DailyQuota | None,
+    limit_writes: Callable[..., None],
+    limit_reads: Callable[..., None],
+) -> None:
+    @router.post("/v1/uploads", status_code=201, dependencies=[Depends(limit_writes)])
     def start_upload(request: UploadRequest) -> dict:
-        jobs, bucket = backends()
+        jobs, bucket = _backends(store, storage)
         if request.content_type not in CONTENT_TYPES:
             raise HTTPException(400, "지원하지 않는 이미지 형식입니다. PNG, JPEG, WebP만 받습니다")
 
+        now = datetime.now(UTC)
+        # 주소 하나는 버킷에 최대 10MB를 올릴 권한이다. 하루에 발급하는 수에 상한을 두어 저장 요금의 끝을 정한다.
+        if daily_quota is not None and settings.daily_upload_limit > 0:
+            if not daily_quota.consume("uploads", now.date().isoformat(), settings.daily_upload_limit):
+                log_event(logger, logging.WARNING, "upload_quota_exhausted", "오늘 발급할 수 있는 업로드 주소를 다 썼습니다")
+                tomorrow = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), UTC)
+                raise HTTPException(
+                    429,
+                    "오늘 받을 수 있는 업로드 수를 넘었습니다. 내일(UTC 기준) 다시 시도해 주세요",
+                    headers={"Retry-After": str(int((tomorrow - now).total_seconds()) + 1)},
+                )
+
         # 작업 ID가 곧 파일 이름이다. 무작위 128비트라 남의 작업 ID를 짐작해 결과를 볼 수 없다.
         job_id = uuid.uuid4().hex
-        now = datetime.now(UTC)
         ttl = timedelta(seconds=settings.signed_url_ttl_seconds)
         job = Job(
             id=job_id,
@@ -85,9 +121,9 @@ def build_router(
             "result_url": f"/v1/jobs/{job_id}",
         }
 
-    @router.get("/v1/jobs/{job_id}")
+    @router.get("/v1/jobs/{job_id}", dependencies=[Depends(limit_reads)])
     def get_job(job_id: str) -> dict:
-        jobs, _ = backends()
+        jobs, _ = _backends(store, storage)
         job = jobs.get(job_id) if _JOB_ID.fullmatch(job_id) else None
         if job is None:
             raise HTTPException(404, "그런 작업이 없습니다")
@@ -100,15 +136,44 @@ def build_router(
             "error": job.error,
         }
 
+
+def _add_worker_routes(
+    router: APIRouter,
+    settings: Settings,
+    engine: WatermarkEngine,
+    store: JobStore | None,
+    storage: UploadStorage | None,
+    push_verifier: PushVerifier | None,
+) -> None:
+    def require_pubsub(authorization: Annotated[str | None, Header()] = None) -> None:
+        """이 요청이 우리 push 구독에서 온 것인지 확인한다. 통과해야 아래 함수가 돈다."""
+        if push_verifier is None:
+            if settings.on_cloud_run:
+                # 검증 설정 없이 Cloud Run에 올라간 경우. 아무나 부를 수 있는 채로 두지 않고 닫는다.
+                log_event(
+                    logger, logging.ERROR, "push_auth_not_configured",
+                    "WM_PUSH_SERVICE_ACCOUNT와 WM_PUSH_AUDIENCE가 없어 push 요청을 받지 않습니다",
+                )
+                raise HTTPException(503, "push 요청 검증이 설정되지 않았습니다")
+            return  # 로컬 에뮬레이터는 토큰을 붙이지 않는다
+        try:
+            push_verifier.verify(authorization)
+        except PushAuthError as error:
+            log_event(logger, logging.WARNING, "push_denied", "push 요청을 거절했습니다", reason=error.reason)
+            # 왜 거절했는지는 로그에만 남긴다. 응답에 실으면 뚫으려는 쪽에 힌트가 된다.
+            raise HTTPException(401, "인증에 실패했습니다") from None
+
     # Pub/Sub push 구독이 부르는 경로. 응답 코드가 곧 ack/nack이다.
     #   2xx  → "받았다". Pub/Sub은 이 메시지를 다시 보내지 않는다.
     #   그 외 → "못 받았다". Pub/Sub이 간격을 늘려 가며 다시 보낸다.
     # 그래서 다시 받아도 결과가 같을 일(이미지가 아님, 관계없는 알림)은 204로 끝내고,
     # 잠깐의 장애(저장소·DB 오류)는 예외를 그대로 내보내 500이 되게 한다.
     # `def`인 이유는 1단계와 같다: 검출이 CPU를 오래 쓰므로 별도 스레드에서 돌린다.
-    @router.post("/internal/pubsub/push", status_code=204, response_class=Response)
+    @router.post(
+        "/internal/pubsub/push", status_code=204, response_class=Response, dependencies=[Depends(require_pubsub)]
+    )
     def pubsub_push(envelope: Any = Body()) -> Response:
-        jobs, bucket = backends()
+        jobs, bucket = _backends(store, storage)
         attributes = _attributes(envelope)
 
         object_name = attributes.get("objectId")
@@ -130,10 +195,8 @@ def build_router(
         result, error = _detect(bucket, job, settings, engine)
         status = DONE if error is None else FAILED
         if jobs.finish(job_id, status=status, result=result, error=error, now=datetime.now(UTC)):
-            logger.info("작업 %s: %s", job_id, status)
+            log_event(logger, logging.INFO, "job_finished", f"작업 {job_id}: {status}", job_id=job_id, status=status)
         return Response(status_code=204)
-
-    return router
 
 
 def _job_id_of(object_name: Any) -> str | None:
