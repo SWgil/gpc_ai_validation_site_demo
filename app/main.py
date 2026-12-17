@@ -9,7 +9,6 @@
 2단계의 업로드 흐름(/v1/uploads, /v1/jobs, /internal/pubsub/push)은 app/upload_flow.py에 있다.
 3단계에서 붙은 것: 삽입에 API 키(app/security.py), 호출 제한(app/limits.py), 구조화 로그(app/logs.py).
 4단계에서 붙은 것: 첫 화면과 그 파일, 화면용 설정(/v1/site-config). 모두 app/site.py에 있다.
-6단계에서 붙은 것: 워터마크를 넣는 화면(GET /embed). 역시 app/site.py에 있고, 삽입은 위의 /v1/embed를 그대로 부른다.
 """
 from __future__ import annotations
 
