@@ -12,6 +12,7 @@ import {
   KEY_HEADER,
   MAX_MESSAGE,
   cleanKey,
+  dailyLimitNote,
   embedFileProblem,
   embedImage,
   embedMode,
@@ -146,13 +147,26 @@ test('키가 틀리면 키 칸을 고치라고 알려 준다', async () => {
   assert.ok(!error.message.includes('wrong')); // 넣은 키를 문구에 되풀이하지 않는다
 });
 
-test('삽입이 꺼진 서비스면 그렇게 알려 준다', async () => {
-  const server = fakeServer(() => refused(503, { detail: '삽입 기능이 꺼져 있습니다. WM_EMBED_API_KEY를 설정해야 켜집니다' }));
+test('키 없이 보냈는데 키가 필요한 서버였으면 키를 넣으라고 알려 준다', async () => {
+  // 설정을 받지 못해 키 칸 없이 보냈을 때. 화면은 이 오류를 받고 키 칸을 보여 준다(embed.js).
+  const server = fakeServer(() => refused(401, { detail: 'X-API-Key 헤더에 올바른 API 키가 필요합니다' }));
 
-  const error = await failureOf(embedImage(file(), { message: 1, apiKey: KEY, fetch: server.fetch }));
+  const error = await failureOf(embedImage(file(), { message: 1, fetch: server.fetch }));
 
-  assert.match(error.message, /꺼져 있습니다/);
-  assert.equal(error.field, null);
+  assert.equal(error.field, 'key');
+  assert.match(error.message, /API 키가 있어야/);
+  assert.doesNotMatch(error.message, /맞지 않습니다/); // 넣은 키가 없으니 "틀렸다"고 하지 않는다
+});
+
+test('하루 상한을 다 썼으면 서버가 적어 보낸 안내를 그대로 보여 준다', async () => {
+  const detail = '오늘 워터마크를 넣을 수 있는 횟수(모두 합쳐 하루 10번)를 다 썼습니다. 내일(UTC 기준) 다시 시도해 주세요';
+  const server = fakeServer(() => refused(429, { detail }, { 'retry-after': '40000' }));
+
+  const error = await failureOf(embedImage(file(), { message: 1, fetch: server.fetch }));
+
+  assert.ok(error instanceof EmbedError);
+  assert.equal(error.message, detail);
+  assert.equal(error.field, null); // 어느 칸을 고쳐서 될 일이 아니다
 });
 
 test('호출 제한에 걸리면 서버가 알려 준 대기 시간을 그대로 보여 준다', async () => {
@@ -266,7 +280,7 @@ test('키가 필요한 서비스에서는 빈 키와 헤더에 실을 수 없는
 
 test('키를 받지 않는 서버에서는 키 칸을 따지지 않는다', () => {
   assert.equal(keyProblem('', 'open'), null);
-  assert.equal(keyProblem('', 'off'), null);
+  assert.equal(keyProblem('아무 글자', 'open'), null);
 });
 
 test('키 앞뒤의 빈칸만 떼고 내용은 바꾸지 않는다', () => {
@@ -274,13 +288,25 @@ test('키 앞뒤의 빈칸만 떼고 내용은 바꾸지 않는다', () => {
   assert.equal(cleanKey(undefined), '');
 });
 
-test('서버가 알려 준 삽입 상태를 읽고, 모르는 값이면 키가 필요하다고 본다', () => {
+test('서버가 알려 준 삽입 상태를 읽고, 모르는 값이면 키 없이 열려 있다고 본다', () => {
   assert.equal(embedMode({ embed: 'key' }), 'key');
   assert.equal(embedMode({ embed: 'open' }), 'open');
-  assert.equal(embedMode({ embed: 'off' }), 'off');
-  assert.equal(embedMode({}), 'key'); // 옛 서버이거나 설정을 받지 못했다
-  assert.equal(embedMode({ embed: 'something-else' }), 'key');
-  assert.equal(embedMode(undefined), 'key');
+  assert.equal(embedMode({}), 'open'); // 설정을 받지 못했다. 키가 필요한 서버였다면 401을 받고 키 칸을 보여 준다(embed.js)
+  assert.equal(embedMode({ embed: 'off' }), 'open'); // 예전에 있던 값
+  assert.equal(embedMode({ embed: 'something-else' }), 'open');
+  assert.equal(embedMode(undefined), 'open');
+  assert.equal(embedMode(DEFAULT_CONFIG), 'open');
+});
+
+test('하루 상한이 있으면 몇 번까지인지 안내하고, 없으면 안내하지 않는다', () => {
+  assert.match(dailyLimitNote({ embed_daily_limit: 10 }), /하루 10번/);
+  assert.match(dailyLimitNote({ embed_daily_limit: 1 }), /하루 1번/);
+  assert.equal(dailyLimitNote({ embed_daily_limit: 0 }), null); // 0은 상한 없음
+  assert.equal(dailyLimitNote({}), null); // 옛 서버이거나 설정을 받지 못했다
+  assert.equal(dailyLimitNote(undefined), null);
+  for (const odd of [-1, 2.5, '10', null, Number.NaN]) {
+    assert.equal(dailyLimitNote({ embed_daily_limit: odd }), null);
+  }
 });
 
 test('내려받는 파일 이름은 원래 이름에 표시를 붙이고 확장자를 png로 바꾼다', () => {

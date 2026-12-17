@@ -7,6 +7,8 @@
    인스턴스가 내려가면 기록도 사라진다. 대신 비용이 들지 않고 느려지지 않는다.
 2. 하루 전체 상한 (DailyQuota). 업로드 주소가 무한정 발급되어 버킷에 파일이 쌓이는 것을 막는다.
    Firestore 문서 하나에 세기 때문에 인스턴스가 몇 개든 같은 숫자를 본다. 요금의 상한을 정하는 쪽이다.
+   6단계부터는 삽입(/v1/embed)도 같은 방식으로 센다. 키 없이 누구나 넣을 수 있게 열었기 때문이다.
+   Firestore가 없는 구성(업로드 흐름을 켜지 않은 서버)에서는 MemoryDailyQuota가 인스턴스의 메모리에 센다.
 """
 from __future__ import annotations
 
@@ -61,6 +63,33 @@ class RateLimiter:
 class DailyQuota(Protocol):
     def consume(self, name: str, day: str, limit: int) -> bool:
         """`day`(YYYY-MM-DD)의 `name` 사용량을 하나 늘린다. 이미 `limit`에 닿았으면 늘리지 않고 False."""
+
+
+class MemoryDailyQuota:
+    """하루 사용량을 이 프로세스의 메모리에 센다. Firestore 없이 뜬 서버가 삽입의 하루 상한을 지킬 때 쓴다.
+
+    분당 제한처럼 인스턴스마다 따로 세고, 인스턴스가 내려가면 기록도 사라진다.
+    인스턴스가 여러 개여도 같은 숫자를 보게 하려면 FirestoreDailyQuota(app/gcp.py)를 쓴다.
+    """
+
+    def __init__(self):
+        self._counts: dict[tuple[str, str], int] = {}
+        self._lock = threading.Lock()  # 요청은 여러 스레드에서 처리된다
+
+    def consume(self, name: str, day: str, limit: int) -> bool:
+        with self._lock:
+            if any(remembered != day for _, remembered in self._counts):
+                # 날짜가 바뀌었다. 지난 날의 기록은 다시 볼 일이 없다.
+                self._counts = {key: count for key, count in self._counts.items() if key[1] == day}
+            used = self._counts.get((name, day), 0)
+            if used >= limit:
+                return False
+            self._counts[(name, day)] = used + 1
+            return True
+
+    def days_remembered(self) -> int:
+        with self._lock:
+            return len({day for _, day in self._counts})
 
 
 def client_ip(request: Request, trusted_hops: int = 1) -> str:

@@ -6,11 +6,13 @@
 //   done     넣었음 (원본과 나란히 보여 주고 내려받게 한다)
 //
 // 서버나 파일에서 온 글자는 모두 textContent로만 넣는다. HTML로 해석될 일이 없다.
-// API 키는 입력 칸에만 있다. 이 코드는 보낼 때 한 번 읽어 요청에 싣고, 어디에도 따로 적어 두지 않는다.
+// API 키 칸은 서버에 삽입용 키가 설정돼 있을 때만 보인다(기본은 키 없이 열려 있다).
+// 그때 API 키는 입력 칸에만 있다. 이 코드는 보낼 때 한 번 읽어 요청에 싣고, 어디에도 따로 적어 두지 않는다.
 import { CheckError, DEFAULT_CONFIG, formatBytes, loadConfig, typeLabel } from './logic.mjs';
 import {
   EmbedError,
   MAX_MESSAGE,
+  dailyLimitNote,
   embedFileProblem,
   embedImage,
   embedMode,
@@ -101,6 +103,8 @@ function showFailure(error) {
     setProblem('file-error', error.message);
     $('change-button').focus();
   } else if (FIELDS[field]) {
+    // 키 칸 없이 보냈는데 서버가 키를 요구했다(설정을 받지 못했을 때). 이제부터 키 칸을 보여 준다.
+    if (field === 'key') setMode('key');
     const [inputId, errorId] = FIELDS[field];
     setProblem(errorId, error.message, inputId);
     $(inputId).focus();
@@ -130,7 +134,6 @@ function accept(file) {
 
 async function submit() {
   clearProblems();
-  if (mode === 'off') return;
 
   // 문제가 있는 칸을 모두 표시하고, 그 가운데 맨 위 칸으로 초점을 옮긴다.
   const fileMissing = currentFile ? null : '워터마크를 넣을 이미지를 먼저 골라 주세요.';
@@ -206,10 +209,19 @@ function applyConfig() {
   $('message-hint').textContent =
     `0부터 ${MAX_MESSAGE}까지의 정수입니다. 확인 화면에서 "담긴 숫자"로 다시 읽힙니다. 정할 것이 없으면 0으로 둡니다.`;
 
-  mode = embedMode(config);
-  $('key-field').hidden = mode !== 'key'; // 키를 받지 않는 서버에서는 칸을 보여 주지 않는다
-  $('off-notice').hidden = mode !== 'off';
-  $('submit-button').disabled = mode === 'off';
+  const note = dailyLimitNote(config);
+  $('limit-note').textContent = note ?? '';
+  $('limit-note').hidden = note === null;
+
+  setMode(embedMode(config));
+}
+
+/** 키가 필요한 서버인지에 따라 키 칸과 그에 딸린 도움말을 보이거나 숨긴다. */
+function setMode(next) {
+  mode = next;
+  $('key-field').hidden = mode !== 'key'; // 키 없이 열려 있는 서버에서는 칸을 보여 주지 않는다
+  for (const element of document.querySelectorAll('.key-only')) element.hidden = mode !== 'key';
+  for (const element of document.querySelectorAll('.open-only')) element.hidden = mode !== 'open';
 }
 
 // --- 누르고 끌어다 놓는 일 받기 ---------------------------------------------------

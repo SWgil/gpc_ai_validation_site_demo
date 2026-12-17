@@ -1,7 +1,8 @@
 """6단계: 워터마크 넣기 화면(/embed)이 제대로 나가는지 확인한다.
 
-    /embed는 이미지, 숫자, API 키를 받는 화면이다
+    /embed는 이미지와 숫자를 받는 화면이다. 서버에 삽입용 키를 설정했을 때만 API 키 칸을 쓴다
     화면과 그 파일 어디에도 API 키가 없다. 키는 사용자가 넣고, 요청의 헤더로만 간다
+    화면이 하루 상한을 알려 줄 수 있게 /v1/site-config에 그 값이 있다
     화면 응답에 확인 화면과 같은 보안 헤더가 붙고, 그 정책으로 화면이 돌 수 있다
     /v1/site-config의 embed 값이 삽입 API의 실제 동작과 맞는다
     화면이 보내는 것과 같은 요청으로 넣은 이미지가 실제로 검출된다
@@ -33,6 +34,7 @@ EMBED_FILES = ("embed.html", "embed.css", "embed.js", "embed-logic.mjs")
 def make(**overrides) -> TestClient:
     overrides.setdefault("embed_api_key", EMBED_KEY)
     overrides.setdefault("rate_limit_per_minute", 0)
+    overrides.setdefault("daily_embed_limit", 0)  # 여러 테스트가 같은 서버에 넣어 본다. 상한은 따로 확인한다
     return TestClient(create_app(Settings(secret_key=SECRET_KEY, **overrides)))
 
 
@@ -75,6 +77,17 @@ def test_embed_page_is_a_form_for_image_number_and_key(client):
     assert 'id="message-input"' in response.text
     assert re.search(r'<input type="password" id="key-input"[^>]*autocomplete="off"', response.text)
     assert "swagger" not in response.text.lower()
+
+
+def test_key_field_and_key_help_stay_hidden_until_the_script_shows_them(client):
+    # 키를 받지 않는 서버(기본)에서 키 칸이 잠깐 보였다 사라지지 않게, 처음에는 숨겨 두고 스크립트가 필요할 때 보인다.
+    page = client.get("/embed").text
+
+    assert re.search(r'<div id="key-field"[^>]*\bhidden\b', page)
+    assert len(re.findall(r'<details class="key-only"[^>]*\bhidden\b', page)) == 2
+    assert re.search(r'<details class="open-only"[^>]*\bhidden\b', page)
+    assert re.search(r'<p id="limit-note"[^>]*\bhidden\b', page)
+    assert "off-notice" not in page  # "꺼짐" 상태는 없어졌다
 
 
 def test_every_file_the_embed_page_refers_to_is_served(client):
@@ -185,18 +198,24 @@ def test_site_config_says_key_when_the_service_needs_a_key(photo_png):
     assert send_like_the_page(client, photo_png, 1, EMBED_KEY).status_code == 200
 
 
-def test_site_config_says_open_when_a_local_server_has_no_key(photo_png):
-    client = make(embed_api_key="")
+@pytest.mark.parametrize("on_cloud_run", [False, True])
+def test_site_config_says_open_when_no_key_is_configured(photo_png, on_cloud_run):
+    client = make(embed_api_key="", on_cloud_run=on_cloud_run)
 
     assert client.get("/v1/site-config").json()["embed"] == "open"
     assert send_like_the_page(client, photo_png, 1, None).status_code == 200
 
 
-def test_site_config_says_off_when_cloud_run_has_no_key(photo_png):
-    client = make(embed_api_key="", on_cloud_run=True)
+def test_site_config_tells_the_page_the_daily_embed_limit(photo_png):
+    client = make(embed_api_key="", daily_embed_limit=1)
 
-    assert client.get("/v1/site-config").json()["embed"] == "off"
-    assert send_like_the_page(client, photo_png, 1, None).status_code == 503
+    assert client.get("/v1/site-config").json()["embed_daily_limit"] == 1
+    assert send_like_the_page(client, photo_png, 1, None).status_code == 200
+    refused = send_like_the_page(client, photo_png, 1, None)
+    assert refused.status_code == 429
+    assert isinstance(refused.json()["detail"], str)  # 화면이 그대로 보여 주는 문장
+
+    assert make(daily_embed_limit=0).get("/v1/site-config").json()["embed_daily_limit"] == 0  # 0은 상한 없음
 
 
 def test_site_config_never_contains_the_key_itself():

@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/embed.css">
   <!-- 이 페이지에도 직접 쓴 스크립트나 스타일이 없다. 보안 정책(CSP)이 이 서버에서 온 파일만 허용한다. app/site.py -->
-  <!-- API 키는 이 파일에도, 스크립트에도 없다. 사용자가 아래 칸에 직접 넣는다. -->
+  <!-- API 키는 이 파일에도, 스크립트에도 없다. 삽입용 키를 건 서버에서만 사용자가 아래 칸에 직접 넣는다(기본은 키 없이 열려 있다). -->
   <script type="module" src="/static/embed.js"></script>
 </head>
 <body>
@@ -39,8 +39,6 @@
 
       <!-- ① 이미지와 값 고르기 -->
       <div id="view-form" class="view">
-        <p id="off-notice" class="badge" hidden>이 서비스에서는 워터마크 넣기가 꺼져 있습니다. 서비스를 운영하는 사람이 삽입용 키를 설정해야 켜집니다.</p>
-
         <form id="embed-form" class="embed-form" novalidate>
           <div id="dropzone" class="dropzone">
             <svg class="dropzone-icon" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -72,7 +70,7 @@
             <p id="message-error" class="field-error" role="alert" hidden></p>
           </div>
 
-          <div id="key-field" class="field">
+          <div id="key-field" class="field" hidden>
             <label for="key-input">API 키</label>
             <input type="password" id="key-input" class="input" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="key-hint key-error">
             <p id="key-hint" class="field-hint">워터마크 넣기는 삽입용 API 키를 가진 사람만 쓸 수 있습니다. 키는 이 요청과 함께 이 서비스로만 보내고, 브라우저에 저장하지 않습니다.</p>
@@ -81,6 +79,7 @@
 
           <p id="form-error" class="alert" role="alert" hidden></p>
           <button type="submit" id="submit-button" class="button button-primary">워터마크 넣기</button>
+          <p id="limit-note" class="field-hint" hidden></p>
         </form>
 
         <p id="storage-note" class="note">올린 이미지는 워터마크를 넣는 데만 쓰고 서버에 남기지 않습니다. 실습용 서비스이니 민감한 이미지는 올리지 마세요.</p>
@@ -145,11 +144,15 @@
     <section class="section">
       <h2>알아 둘 것</h2>
       <div class="faq">
-        <details>
+        <details class="open-only" hidden>
+          <summary>누구나 넣을 수 있나요?</summary>
+          <p>네. 키나 로그인 없이 누구나 넣을 수 있습니다. 그래서 확인 화면의 "검출되었습니다"는 "이 서비스로 넣은 워터마크가 있다"는 뜻일 뿐, 누가 넣었는지는 알려 주지 않습니다. 대신 하루에 넣어 주는 횟수에 상한이 있고, 다 쓰면 다음 날까지 기다려야 합니다.</p>
+        </details>
+        <details class="key-only" hidden>
           <summary>왜 API 키가 필요한가요?</summary>
           <p>확인 화면의 "검출되었습니다"는 "이 서비스가 넣은 워터마크가 있다"는 뜻입니다. 누구나 넣을 수 있으면 그 결과가 뜻을 잃기 때문에, 넣기는 키를 가진 사람만 쓰게 했습니다. 확인은 키 없이 누구나 할 수 있습니다.</p>
         </details>
-        <details>
+        <details class="key-only" hidden>
           <summary>넣은 키는 어디로 가나요?</summary>
           <p>워터마크를 넣는 요청에 실려 이 서비스로만 갑니다. 브라우저의 저장소나 쿠키에 남기지 않으므로, 이 화면을 새로 열면 다시 넣어야 합니다. 여러 사람이 쓰는 컴퓨터라면 브라우저가 키를 저장하겠느냐고 물을 때 저장하지 마세요.</p>
         </details>

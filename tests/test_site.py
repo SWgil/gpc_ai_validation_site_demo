@@ -173,6 +173,7 @@ def test_site_config_tells_the_page_the_limits(client):
         "content_types": ["image/png", "image/jpeg", "image/webp"],
         "job_retention_days": 7,
         "embed": "key",  # 6단계: 넣기 화면용. 자세한 확인은 tests/test_embed_site.py
+        "embed_daily_limit": 10,
     }
 
 

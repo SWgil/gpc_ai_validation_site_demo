@@ -42,14 +42,15 @@ class Settings:
     job_retention_days: int = 7  # 작업 문서에 적어 두는 만료 시각. Firestore TTL 정책이 이 값을 보고 지운다.
 
     # 3단계(보안과 운영).
-    embed_api_key: str = ""  # /v1/embed를 부를 때 X-API-Key 헤더로 내야 하는 값
+    embed_api_key: str = ""  # /v1/embed를 부를 때 X-API-Key 헤더로 내야 하는 값. 비워 두면 키 없이 누구나 넣을 수 있다(6단계부터)
     push_service_account: str = ""  # push 요청의 토큰에 적혀 있어야 하는 서비스 계정 이메일
     push_audience: str = ""  # push 요청의 토큰에 적혀 있어야 하는 수신자(aud). 구독의 --push-auth-token-audience 값
     push_signature: str = "verify"  # verify: 앱이 서명을 검증. cloud-run: 비공개 서비스에서 Cloud Run이 지운 서명을 믿음
     rate_limit_per_minute: int = 30  # IP 하나가 1분에 보낼 수 있는 검출·삽입·업로드 시작 요청 수. 0이면 제한 없음
     read_rate_limit_per_minute: int = 120  # IP 하나가 1분에 보낼 수 있는 결과 조회 수. 0이면 제한 없음
-    daily_upload_limit: int = 500  # 하루(UTC)에 발급하는 업로드 주소의 전체 상한. 0이면 제한 없음
-    usage_collection: str = "usage"  # 하루 발급 수를 세는 Firestore 컬렉션
+    daily_upload_limit: int = 10  # 하루(UTC)에 발급하는 업로드 주소의 전체 상한. 0이면 제한 없음 (6단계에서 500 → 10)
+    daily_embed_limit: int = 10  # 6단계: 하루(UTC)에 워터마크를 넣어 주는 횟수의 전체 상한. 0이면 제한 없음
+    usage_collection: str = "usage"  # 하루 사용량을 세는 Firestore 컬렉션
     trusted_proxy_hops: int = 1  # X-Forwarded-For의 뒤에서 몇 번째가 진짜 클라이언트 IP인지 (Cloud Run 직접 호출은 1)
     role: str = ROLE_ALL
     on_cloud_run: bool = False  # Cloud Run 위에서 도는지. 참이면 설정이 빠졌을 때 "열어 두기" 대신 "닫아 두기"를 고른다
@@ -131,6 +132,7 @@ class Settings:
                 env, "WM_READ_RATE_LIMIT_PER_MINUTE", int, defaults.read_rate_limit_per_minute
             ),
             daily_upload_limit=_number(env, "WM_DAILY_UPLOAD_LIMIT", int, defaults.daily_upload_limit),
+            daily_embed_limit=_number(env, "WM_DAILY_EMBED_LIMIT", int, defaults.daily_embed_limit),
             usage_collection=env.get("WM_USAGE_COLLECTION") or defaults.usage_collection,
             trusted_proxy_hops=_number(env, "WM_TRUSTED_PROXY_HOPS", int, defaults.trusted_proxy_hops),
             role=env.get("WM_ROLE") or defaults.role,

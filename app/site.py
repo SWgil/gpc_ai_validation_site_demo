@@ -88,9 +88,8 @@ def _is_page_path(path: str) -> bool:
     return path in ("/", "/embed") or path.startswith("/static/")
 
 
-EMBED_NEEDS_KEY = "key"  # 삽입에 API 키가 필요하다 (실제 서비스)
-EMBED_OPEN = "open"  # 키 없이 삽입할 수 있다 (로컬에서 WM_EMBED_API_KEY 없이 띄웠을 때)
-EMBED_OFF = "off"  # 삽입이 꺼져 있다 (Cloud Run인데 WM_EMBED_API_KEY가 없을 때. 요청하면 503)
+EMBED_NEEDS_KEY = "key"  # 삽입에 API 키가 필요하다 (WM_EMBED_API_KEY를 설정했을 때)
+EMBED_OPEN = "open"  # 키 없이 누구나 삽입할 수 있다 (기본값)
 
 
 def embed_mode(settings: Settings) -> str:
@@ -99,9 +98,7 @@ def embed_mode(settings: Settings) -> str:
     app/main.py의 require_embed_key와 같은 규칙이다. 둘이 어긋나지 않는지는 tests/test_embed_site.py가 본다.
     키가 "있는지"만 알려 준다. 키가 필요하다는 사실은 키 없이 삽입을 불러 보면 누구나 아는 것이라 비밀이 아니다.
     """
-    if settings.embed_api_key:
-        return EMBED_NEEDS_KEY
-    return EMBED_OFF if settings.on_cloud_run else EMBED_OPEN
+    return EMBED_NEEDS_KEY if settings.embed_api_key else EMBED_OPEN
 
 
 def add_site(app: FastAPI, settings: Settings, *, limit_reads: Callable[..., None]) -> None:
@@ -130,7 +127,8 @@ def add_site(app: FastAPI, settings: Settings, *, limit_reads: Callable[..., Non
             "min_side": MIN_SIDE,
             "content_types": list(CONTENT_TYPES),
             "job_retention_days": settings.job_retention_days,
-            "embed": embed_mode(settings),  # 6단계: 넣기 화면이 키 칸을 보여 줄지 (key, open, off)
+            "embed": embed_mode(settings),  # 6단계: 넣기 화면이 키 칸을 보여 줄지 (key, open)
+            "embed_daily_limit": settings.daily_embed_limit,  # 6단계: 하루에 넣을 수 있는 횟수. 0이면 상한 없음
         }
 
     # 폴더 밖의 파일(../)은 StaticFiles가 내주지 않는다.

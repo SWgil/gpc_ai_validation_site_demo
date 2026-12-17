@@ -72,7 +72,8 @@ def test_security_settings_default_to_local_development():
     assert settings.push_signature == "verify"
     assert settings.rate_limit_per_minute == 30
     assert settings.read_rate_limit_per_minute == 120
-    assert settings.daily_upload_limit == 500
+    assert settings.daily_upload_limit == 10
+    assert settings.daily_embed_limit == 10
     assert settings.trusted_proxy_hops == 1
     assert settings.role == "all"
     assert settings.on_cloud_run is False
@@ -89,6 +90,7 @@ def test_security_settings_are_read_from_environment():
             "WM_RATE_LIMIT_PER_MINUTE": "10",
             "WM_READ_RATE_LIMIT_PER_MINUTE": "50",
             "WM_DAILY_UPLOAD_LIMIT": "200",
+            "WM_DAILY_EMBED_LIMIT": "25",
             "WM_USAGE_COLLECTION": "usage-dev",
             "WM_TRUSTED_PROXY_HOPS": "2",
             "WM_ROLE": "worker",
@@ -103,6 +105,7 @@ def test_security_settings_are_read_from_environment():
     assert settings.rate_limit_per_minute == 10
     assert settings.read_rate_limit_per_minute == 50
     assert settings.daily_upload_limit == 200
+    assert settings.daily_embed_limit == 25
     assert settings.usage_collection == "usage-dev"
     assert settings.trusted_proxy_hops == 2
     assert (settings.role, settings.serves_api, settings.serves_worker) == ("worker", False, True)
