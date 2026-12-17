@@ -3,6 +3,7 @@
 
     로컬:       python3 scripts/upload_flow_test.py http://localhost:8080
     Cloud Run:  TOKEN=$(gcloud auth print-identity-token) python3 scripts/upload_flow_test.py https://<서비스 주소>
+    3단계부터:  API_KEY=<삽입용 API 키> python3 scripts/upload_flow_test.py https://<서비스 주소>
 
 하는 일 (파이썬 기본 라이브러리만 쓴다):
     1) 워터마크를 넣은 이미지를 만들고(/v1/embed)
@@ -11,7 +12,11 @@
     같은 일을 워터마크 없는 원본과, 이미지가 아닌 파일로도 해 본다.
 
 TOKEN은 API 서버를 부를 때만 붙인다. signed URL로 올릴 때는 붙이지 않는다(주소 자체가 권한이다).
+TOKEN은 서비스가 비공개일 때만 필요하다. API_KEY는 서버에 WM_EMBED_API_KEY가 설정돼 있을 때 필요하다.
+파이썬 3.8 이상에서 돈다.
 """
+from __future__ import annotations  # 타입 표기(bytes | None)를 옛 파이썬에서도 쓸 수 있게 한다
+
 import json
 import os
 import sys
@@ -23,6 +28,7 @@ from pathlib import Path
 
 BASE_URL = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8080").rstrip("/")
 TOKEN = os.environ.get("TOKEN", "")
+API_KEY = os.environ.get("API_KEY", "")
 SAMPLE = Path(__file__).resolve().parent.parent / "samples" / "sample.jpg"
 WAIT_SECONDS = 90
 
@@ -33,6 +39,8 @@ def call_api(method: str, path: str, *, body: bytes | None = None, content_type:
         request.add_header("Content-Type", content_type)
     if TOKEN:
         request.add_header("Authorization", f"Bearer {TOKEN}")
+    if API_KEY:
+        request.add_header("X-API-Key", API_KEY)
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
             return response.read()

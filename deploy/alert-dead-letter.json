@@ -1,0 +1,24 @@
+{
+  "displayName": "watermark-api: dead-letter에 쌓인 알림",
+  "documentation": {
+    "content": "검출에 계속 실패한 알림이 dead-letter 구독에 남아 있다. README 9-7의 순서로 꺼내 보고 원인을 찾는다.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "dead-letter 구독에 처리 안 된 메시지가 있음",
+      "conditionThreshold": {
+        "filter": "resource.type = \"pubsub_subscription\" AND resource.labels.subscription_id = \"wm-uploads-dead-sub\" AND metric.type = \"pubsub.googleapis.com/subscription/num_undelivered_messages\"",
+        "aggregations": [
+          {"alignmentPeriod": "300s", "perSeriesAligner": "ALIGN_MAX"}
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "trigger": {"count": 1}
+      }
+    }
+  ],
+  "alertStrategy": {"autoClose": "1800s"}
+}

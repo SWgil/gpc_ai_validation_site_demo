@@ -1,4 +1,4 @@
-"""테스트 대역: Firestore와 Cloud Storage 자리에 끼우는 메모리 구현.
+"""테스트 대역: Firestore와 Cloud Storage, 토큰 검증 자리에 끼우는 메모리 구현.
 
 실제 구현(app/jobs.py의 FirestoreJobStore, app/storage.py의 GcsUploadStorage)과 같은 규칙을
 지키는지는 tests/test_job_store.py와 tests/test_storage.py가 따로 확인한다.
@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 from app.jobs import PENDING, Job
+from app.security import PushAuthError
 from app.storage import ObjectMissing, ObjectTooLarge, SignedUpload
 
 
@@ -58,3 +59,28 @@ class FakeStorage:
         if len(data) > max_bytes:
             raise ObjectTooLarge(object_name)
         return data
+
+
+class InMemoryDailyQuota:
+    def __init__(self):
+        self.counts: dict[tuple[str, str], int] = {}
+
+    def consume(self, name: str, day: str, limit: int) -> bool:
+        used = self.counts.get((name, day), 0)
+        if used >= limit:
+            return False
+        self.counts[(name, day)] = used + 1
+        return True
+
+
+class FakePushVerifier:
+    """정해 둔 헤더 값 하나만 통과시킨다. 실제 토큰 검증은 tests/test_security.py가 따로 확인한다."""
+
+    def __init__(self, accepted: str = "Bearer pubsub-token"):
+        self.accepted = accepted
+        self.seen: list[str | None] = []
+
+    def verify(self, authorization: str | None) -> None:
+        self.seen.append(authorization)
+        if authorization != self.accepted:
+            raise PushAuthError("테스트: 받아들이지 않는 토큰")

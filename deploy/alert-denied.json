@@ -1,0 +1,24 @@
+{
+  "displayName": "watermark-api: 거절된 요청이 많음",
+  "documentation": {
+    "content": "인증에 실패한 요청이나 호출 제한에 걸린 요청이 몰리고 있다. 로그에서 `jsonPayload.event`와 `jsonPayload.client_ip`를 본다(README 9-7). push_denied가 계속 난다면 공격이 아니라 설정이 어긋난 것일 수 있다(README 9-6의 표).",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "5분 동안 거절된 요청이 50건을 넘음",
+      "conditionThreshold": {
+        "filter": "resource.type = \"cloud_run_revision\" AND metric.type = \"logging.googleapis.com/user/wm_denied\"",
+        "aggregations": [
+          {"alignmentPeriod": "300s", "perSeriesAligner": "ALIGN_SUM", "crossSeriesReducer": "REDUCE_SUM"}
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 50,
+        "duration": "0s",
+        "trigger": {"count": 1}
+      }
+    }
+  ],
+  "alertStrategy": {"autoClose": "1800s"}
+}
