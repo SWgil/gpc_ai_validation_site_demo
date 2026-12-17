@@ -20,9 +20,19 @@ class Settings:
     max_upload_bytes: int = 10 * 1024 * 1024  # 10MB
     max_pixels: int = 2048 * 2048  # 약 420만 화소. 이보다 크면 처리 시간과 메모리가 급격히 는다.
 
+    # 2단계(업로드 흐름). 버킷 이름이 비어 있으면 업로드 흐름은 꺼져 있고 1단계 API만 동작한다.
+    upload_bucket: str = ""
+    signed_url_ttl_seconds: int = 600  # 업로드 주소의 유효 시간 (10분)
+    jobs_collection: str = "jobs"  # 작업 문서를 두는 Firestore 컬렉션
+    job_retention_days: int = 7  # 작업 문서에 적어 두는 만료 시각. Firestore TTL 정책이 이 값을 보고 지운다.
+
     @property
     def uses_dev_key(self) -> bool:
         return self.secret_key == DEV_SECRET_KEY
+
+    @property
+    def upload_flow_enabled(self) -> bool:
+        return bool(self.upload_bucket)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -33,6 +43,12 @@ class Settings:
             false_positive_rate=_number(env, "WM_FALSE_POSITIVE_RATE", float, defaults.false_positive_rate),
             max_upload_bytes=_number(env, "WM_MAX_UPLOAD_BYTES", int, defaults.max_upload_bytes),
             max_pixels=_number(env, "WM_MAX_PIXELS", int, defaults.max_pixels),
+            upload_bucket=env.get("WM_UPLOAD_BUCKET") or defaults.upload_bucket,
+            signed_url_ttl_seconds=_number(
+                env, "WM_SIGNED_URL_TTL_SECONDS", int, defaults.signed_url_ttl_seconds
+            ),
+            jobs_collection=env.get("WM_JOBS_COLLECTION") or defaults.jobs_collection,
+            job_retention_days=_number(env, "WM_JOB_RETENTION_DAYS", int, defaults.job_retention_days),
         )
 
 
