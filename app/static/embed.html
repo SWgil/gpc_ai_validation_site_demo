@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="이미지에 보이지 않는 워터마크를 넣어 내려받습니다. 공부용 실습 서비스입니다.">
+  <title>워터마크 넣기 · 워터마크 검출 실습</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/embed.css">
+  <!-- 이 페이지에도 직접 쓴 스크립트나 스타일이 없다. 보안 정책(CSP)이 이 서버에서 온 파일만 허용한다. app/site.py -->
+  <!-- API 키는 이 파일에도, 스크립트에도 없다. 삽입용 키를 건 서버에서만 사용자가 아래 칸에 직접 넣는다(기본은 키 없이 열려 있다). -->
+  <script type="module" src="/static/embed.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문으로 건너뛰기</a>
+
+  <header class="site-header">
+    <a class="brand" href="/">
+      <img src="/static/favicon.svg" alt="" width="28" height="28">
+      <span>워터마크 검출 실습</span>
+    </a>
+    <nav class="site-nav" aria-label="주요 메뉴">
+      <a href="/">워터마크 확인</a>
+      <a href="/embed" aria-current="page">워터마크 넣기</a>
+      <a href="/docs">API 문서</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <p class="eyebrow">공부용 실습 서비스</p>
+      <h1>이미지에 워터마크 넣기</h1>
+      <p class="lead">이미지를 고르면 눈에 보이지 않는 워터마크를 넣어 PNG로 돌려 드립니다. 넣은 이미지는 확인 화면에서 검출됩니다.</p>
+    </section>
+
+    <section class="panel" aria-label="워터마크 넣기">
+
+      <!-- ① 이미지와 값 고르기 -->
+      <div id="view-form" class="view">
+        <form id="embed-form" class="embed-form" novalidate>
+          <div id="dropzone" class="dropzone">
+            <svg class="dropzone-icon" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="9" width="36" height="30" rx="5"/>
+              <circle cx="17" cy="19" r="3.5"/>
+              <path d="M6 33l10-9 8 7 6-5 12 10"/>
+            </svg>
+            <p class="dropzone-title">워터마크를 넣을 이미지를 여기에 끌어다 놓으세요</p>
+            <p class="dropzone-or">또는</p>
+            <button type="button" id="pick-button" class="button button-quiet">파일 선택</button>
+            <input type="file" id="file-input" class="visually-hidden" accept="image/png,image/jpeg,image/webp" tabindex="-1" aria-label="워터마크를 넣을 이미지 파일">
+            <p id="limits" class="dropzone-hint">PNG, JPEG, WebP · 최대 10MB</p>
+          </div>
+
+          <div id="picked" class="file-card" hidden>
+            <img id="picked-thumb" class="thumb" alt="" width="72" height="72">
+            <div class="file-text">
+              <p id="picked-name" class="file-name"></p>
+              <p id="picked-meta" class="file-meta"></p>
+            </div>
+            <button type="button" id="change-button" class="button button-quiet picked-change">다른 이미지</button>
+          </div>
+          <p id="file-error" class="alert" role="alert" hidden></p>
+
+          <div class="field">
+            <label for="message-input">함께 넣을 숫자</label>
+            <input type="text" id="message-input" class="input input-short" inputmode="numeric" autocomplete="off" value="0" maxlength="5" aria-describedby="message-hint message-error">
+            <p id="message-hint" class="field-hint">0부터 65535까지의 정수입니다. 확인 화면에서 "담긴 숫자"로 다시 읽힙니다. 정할 것이 없으면 0으로 둡니다.</p>
+            <p id="message-error" class="field-error" role="alert" hidden></p>
+          </div>
+
+          <div id="key-field" class="field" hidden>
+            <label for="key-input">API 키</label>
+            <input type="password" id="key-input" class="input" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="key-hint key-error">
+            <p id="key-hint" class="field-hint">워터마크 넣기는 삽입용 API 키를 가진 사람만 쓸 수 있습니다. 키는 이 요청과 함께 이 서비스로만 보내고, 브라우저에 저장하지 않습니다.</p>
+            <p id="key-error" class="field-error" role="alert" hidden></p>
+          </div>
+
+          <p id="form-error" class="alert" role="alert" hidden></p>
+          <button type="submit" id="submit-button" class="button button-primary">워터마크 넣기</button>
+          <p id="limit-note" class="field-hint" hidden></p>
+        </form>
+
+        <p id="storage-note" class="note">올린 이미지는 워터마크를 넣는 데만 쓰고 서버에 남기지 않습니다. 실습용 서비스이니 민감한 이미지는 올리지 마세요.</p>
+      </div>
+
+      <!-- ② 넣는 중 -->
+      <div id="view-working" class="view" hidden>
+        <div class="file-card">
+          <img id="working-thumb" class="thumb" alt="" width="72" height="72">
+          <div class="file-text">
+            <p id="working-name" class="file-name"></p>
+            <p id="working-meta" class="file-meta"></p>
+          </div>
+        </div>
+        <div class="progress">
+          <span class="spinner" aria-hidden="true"></span>
+          <p class="progress-text" role="status" aria-live="polite">워터마크를 넣는 중입니다. 큰 이미지는 몇 초 걸립니다</p>
+        </div>
+        <button type="button" id="cancel-button" class="button button-quiet">취소</button>
+      </div>
+
+      <!-- ③ 넣었음 -->
+      <div id="view-done" class="view" hidden>
+        <div class="verdict" data-tone="found">
+          <span class="verdict-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+          </span>
+          <div>
+            <h2 id="done-title" class="verdict-title" tabindex="-1">워터마크를 넣었습니다</h2>
+            <p id="done-summary" class="verdict-summary"></p>
+          </div>
+        </div>
+
+        <div class="compare">
+          <figure>
+            <img id="before-image" alt="원본 이미지">
+            <figcaption>원본</figcaption>
+          </figure>
+          <figure>
+            <img id="after-image" alt="워터마크를 넣은 이미지">
+            <figcaption>워터마크를 넣은 이미지</figcaption>
+          </figure>
+        </div>
+        <p class="compare-note">두 이미지는 눈으로 구별되지 않아야 합니다. 워터마크는 화소 값의 아주 작은 차이로 들어갑니다.</p>
+
+        <div class="file-card">
+          <div class="file-text">
+            <p id="done-name" class="file-name"></p>
+            <p id="done-meta" class="file-meta"></p>
+          </div>
+        </div>
+
+        <div class="button-row">
+          <a id="download-link" class="button button-primary" download>PNG로 내려받기</a>
+          <button type="button" id="again-button" class="button button-quiet">다른 이미지에 넣기</button>
+        </div>
+
+        <p class="next-step">내려받은 파일을 <a href="/">확인 화면</a>에 올리면 검출되었다고 나옵니다. 다만 내려받은 뒤 크기를 바꾸거나 자르거나 돌리면 읽지 못할 수 있습니다.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>알아 둘 것</h2>
+      <div class="faq">
+        <details class="open-only" hidden>
+          <summary>누구나 넣을 수 있나요?</summary>
+          <p>네. 키나 로그인 없이 누구나 넣을 수 있습니다. 그래서 확인 화면의 "검출되었습니다"는 "이 서비스로 넣은 워터마크가 있다"는 뜻일 뿐, 누가 넣었는지는 알려 주지 않습니다. 대신 하루에 넣어 주는 횟수에 상한이 있고, 다 쓰면 다음 날까지 기다려야 합니다.</p>
+        </details>
+        <details class="key-only" hidden>
+          <summary>왜 API 키가 필요한가요?</summary>
+          <p>확인 화면의 "검출되었습니다"는 "이 서비스가 넣은 워터마크가 있다"는 뜻입니다. 누구나 넣을 수 있으면 그 결과가 뜻을 잃기 때문에, 넣기는 키를 가진 사람만 쓰게 했습니다. 확인은 키 없이 누구나 할 수 있습니다.</p>
+        </details>
+        <details class="key-only" hidden>
+          <summary>넣은 키는 어디로 가나요?</summary>
+          <p>워터마크를 넣는 요청에 실려 이 서비스로만 갑니다. 브라우저의 저장소나 쿠키에 남기지 않으므로, 이 화면을 새로 열면 다시 넣어야 합니다. 여러 사람이 쓰는 컴퓨터라면 브라우저가 키를 저장하겠느냐고 물을 때 저장하지 마세요.</p>
+        </details>
+        <details>
+          <summary>결과가 왜 PNG인가요?</summary>
+          <p>JPEG처럼 화질을 줄여 저장하는 형식은 저장할 때 화소 값이 조금씩 바뀝니다. 방금 넣은 워터마크가 그대로 남도록 값이 바뀌지 않는 PNG로 돌려 드립니다. 그래서 원본보다 파일이 커질 수 있습니다.</p>
+        </details>
+        <details>
+          <summary>함께 넣는 숫자는 무엇에 쓰나요?</summary>
+          <p>워터마크에는 "이 서비스가 넣었다"는 서명과 함께 16비트 숫자 하나를 담을 수 있습니다. 이미지마다 다른 숫자를 넣어 두면, 나중에 확인할 때 어떤 이미지였는지 가려낼 수 있습니다.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>GCP 공부용으로 만든 실습 서비스입니다. 실제 제품이 아니며, 결과를 보증하지 않습니다.</p>
+  </footer>
+
+  <noscript><p class="noscript">이 화면은 자바스크립트가 켜져 있어야 동작합니다.</p></noscript>
+</body>
+</html>

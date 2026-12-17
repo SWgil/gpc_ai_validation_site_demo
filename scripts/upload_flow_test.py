@@ -3,7 +3,7 @@
 
     로컬:       python3 scripts/upload_flow_test.py http://localhost:8080
     Cloud Run:  TOKEN=$(gcloud auth print-identity-token) python3 scripts/upload_flow_test.py https://<서비스 주소>
-    3단계부터:  API_KEY=<삽입용 API 키> python3 scripts/upload_flow_test.py https://<서비스 주소>
+    삽입용 키를 설정해 둔 서버:  API_KEY=<삽입용 API 키> python3 scripts/upload_flow_test.py https://<서비스 주소>
 
 하는 일 (파이썬 기본 라이브러리만 쓴다):
     1) 워터마크를 넣은 이미지를 만들고(/v1/embed)
@@ -12,7 +12,8 @@
     같은 일을 워터마크 없는 원본과, 이미지가 아닌 파일로도 해 본다.
 
 TOKEN은 API 서버를 부를 때만 붙인다. signed URL로 올릴 때는 붙이지 않는다(주소 자체가 권한이다).
-TOKEN은 서비스가 비공개일 때만 필요하다. API_KEY는 서버에 WM_EMBED_API_KEY가 설정돼 있을 때 필요하다.
+TOKEN은 서비스가 비공개일 때만 필요하다. API_KEY는 서버에 WM_EMBED_API_KEY가 설정돼 있을 때만 필요하다(6단계부터 기본은 키 없이 열려 있다).
+한 번 돌릴 때마다 하루 상한에서 삽입 1건(WM_DAILY_EMBED_LIMIT)과 업로드 3건(WM_DAILY_UPLOAD_LIMIT)을 쓴다. 둘 다 기본 10건이다.
 파이썬 3.8 이상에서 돈다.
 """
 from __future__ import annotations  # 타입 표기(bytes | None)를 옛 파이썬에서도 쓸 수 있게 한다

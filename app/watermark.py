@@ -77,7 +77,7 @@ class WatermarkEngine:
         """워터마크를 넣은 이미지를 돌려준다. 입력과 같은 크기의 BGR uint8."""
         if not 0 <= message <= MAX_MESSAGE:
             raise ValueError(f"message는 0부터 {MAX_MESSAGE} 사이 정수여야 합니다")
-        _check_size(image_bgr)
+        check_size(image_bgr)
 
         message_bits = np.array([(message >> i) & 1 for i in reversed(range(MESSAGE_BITS))], dtype=bool)
         payload = np.concatenate([self._signature, message_bits])
@@ -88,7 +88,7 @@ class WatermarkEngine:
         return np.clip(np.rint(marker.embed()), 0, 255).astype(np.uint8)
 
     def detect(self, image_bgr: np.ndarray) -> DetectionResult:
-        _check_size(image_bgr)
+        check_size(image_bgr)
 
         with warnings.catch_warnings():
             # 단색 이미지에서는 라이브러리 내부의 평균 계산이 빈 배열을 만나 경고를 낸다.
@@ -119,7 +119,8 @@ class WatermarkEngine:
         return WaterMark(password_img=self._password_img, password_wm=self._password_wm)
 
 
-def _check_size(image_bgr: np.ndarray) -> None:
+def check_size(image_bgr: np.ndarray) -> None:
+    """워터마크를 담거나 읽기에 너무 작은 이미지면 ImageTooSmallError를 낸다."""
     height, width = image_bgr.shape[:2]
     if min(height, width) < MIN_SIDE:
         raise ImageTooSmallError(

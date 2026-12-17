@@ -5,7 +5,7 @@ import uuid
 import pytest
 from starlette.requests import Request
 
-from app.limits import RateLimiter, client_ip
+from app.limits import MemoryDailyQuota, RateLimiter, client_ip
 
 from .fakes import InMemoryDailyQuota
 
@@ -110,13 +110,16 @@ def test_client_ip_without_the_header_is_the_connected_peer():
 
 
 # --- 하루 전체 상한 ----------------------------------------------------------
-# 같은 테스트를 메모리 구현과 Firestore 구현 양쪽에 돌린다. Firestore 쪽은 에뮬레이터가 떠 있을 때만 돈다.
+# 같은 테스트를 테스트용 메모리 구현, 서버가 Firestore 없이 뜰 때 쓰는 메모리 구현(MemoryDailyQuota),
+# Firestore 구현에 돌린다. Firestore 쪽은 에뮬레이터가 떠 있을 때만 돈다.
 
 
-@pytest.fixture(params=["memory", "firestore"])
+@pytest.fixture(params=["memory", "process", "firestore"])
 def quota(request):
     if request.param == "memory":
         return InMemoryDailyQuota()
+    if request.param == "process":
+        return MemoryDailyQuota()
     if not os.environ.get("FIRESTORE_EMULATOR_HOST"):
         pytest.skip("FIRESTORE_EMULATOR_HOST가 없어 Firestore 테스트를 건너뜁니다")
     from google.cloud import firestore
@@ -144,3 +147,12 @@ def test_quota_counts_each_name_separately(quota):
     assert quota.consume("uploads", "2026-12-17", 1) is True
 
     assert quota.consume("embeds", "2026-12-17", 1) is True
+
+
+def test_process_quota_forgets_days_that_are_over():
+    # 서버가 오래 떠 있어도 지난 날짜의 기록이 쌓이지 않는다.
+    quota = MemoryDailyQuota()
+    for day in ("2026-12-15", "2026-12-16", "2026-12-17"):
+        assert quota.consume("embeds", day, 1) is True
+
+    assert quota.days_remembered() == 1

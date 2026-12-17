@@ -10,10 +10,12 @@
 3단계에서 붙은 것: 삽입에 API 키(app/security.py), 호출 제한(app/limits.py), 구조화 로그(app/logs.py).
 4단계에서 붙은 것: 첫 화면과 그 파일, 화면용 설정(/v1/site-config). 모두 app/site.py에 있다.
 5단계에서 붙은 것: 검출 결과 옆에 C2PA 검증 결과("c2pa"). app/provenance.py, app/c2pa_check.py.
+6단계에서 바뀐 것: 넣기 화면(/embed)이 생겼고, 삽입용 키를 설정하지 않으면 누구나 넣을 수 있다. 대신 삽입에 하루 상한을 둔다.
 """
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import cv2
@@ -26,19 +28,21 @@ from . import provenance
 from .config import Settings
 from .images import ImageRejected, decode_image, detection_payload
 from .jobs import JobStore
-from .limits import DailyQuota, RateLimiter, client_ip
+from .limits import DailyQuota, MemoryDailyQuota, RateLimiter, client_ip
 from .logs import TraceMiddleware, configure_logging, log_event
 from .security import PushVerifier, api_key_matches
 from .site import add_site
 from .storage import UploadStorage
 from .upload_flow import build_router
-from .watermark import MAX_MESSAGE, ImageTooSmallError, WatermarkEngine
+from .watermark import MAX_MESSAGE, ImageTooSmallError, WatermarkEngine, check_size
 
 logger = logging.getLogger("watermark")
 
 
 # /docs 화면에 "Authorize" 단추가 생겨 키를 넣고 눌러 볼 수 있다. 값 검사는 아래 require_embed_key가 한다.
-_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False, description="워터마크 삽입용 API 키")
+_api_key_header = APIKeyHeader(
+    name="X-API-Key", auto_error=False, description="워터마크 삽입용 API 키 (서버에 WM_EMBED_API_KEY를 설정했을 때만 필요)"
+)
 
 
 def create_app(
@@ -54,13 +58,18 @@ def create_app(
 
     `job_store`와 `upload_storage`를 주지 않으면 업로드 흐름은 꺼진 채로 뜬다.
     `c2pa_checker`를 주지 않으면 C2PA 검증 없이 워터마크 결과만 돌려준다.
+    `daily_quota`를 주지 않으면 삽입의 하루 상한은 이 프로세스의 메모리에 센다(업로드 주소의 상한은 세지 않는다).
     """
     settings.validate()
     engine = WatermarkEngine(settings.secret_key, settings.false_positive_rate)
     if settings.uses_dev_key:
         logger.warning("WM_SECRET_KEY가 설정되지 않아 개발용 기본 키를 씁니다. 배포할 때는 반드시 지정하세요.")
-    if not settings.embed_api_key and not settings.on_cloud_run:
-        logger.warning("WM_EMBED_API_KEY가 없어 /v1/embed를 누구나 부를 수 있습니다. 로컬 개발에서만 이렇게 두세요.")
+    if not settings.embed_api_key:
+        logger.info(
+            "WM_EMBED_API_KEY가 없어 /v1/embed를 누구나 부를 수 있습니다. 하루 상한(WM_DAILY_EMBED_LIMIT)은 %s입니다.",
+            f"{settings.daily_embed_limit}건" if settings.daily_embed_limit > 0 else "없음",
+        )
+    embed_quota: DailyQuota = daily_quota if daily_quota is not None else MemoryDailyQuota()
 
     app = FastAPI(title="워터마크 검출 실습 API", version="0.5.0")
     app.add_middleware(TraceMiddleware, project_id=settings.project_id)
@@ -69,11 +78,14 @@ def create_app(
     limit_reads = _rate_limit(RateLimiter(settings.read_rate_limit_per_minute), settings, "read")
 
     def require_embed_key(request: Request, provided: Annotated[str | None, Depends(_api_key_header)]) -> None:
-        """삽입은 "우리 워터마크를 찍어 주는" 기능이다. 아무나 쓸 수 있으면 검출 결과가 의미를 잃는다."""
+        """WM_EMBED_API_KEY를 설정했으면 그 키를 낸 요청만 통과시킨다.
+
+        삽입은 "우리 워터마크를 찍어 주는" 기능이라, 아무나 쓸 수 있으면 "검출됨"은 "이 서비스로 넣었다"는 뜻일 뿐
+        누가 넣었는지는 말해 주지 않는다. 6단계부터는 키를 설정하지 않으면(기본) 그렇게 열어 두고, 하루 상한으로 양만 막는다.
+        5단계까지는 Cloud Run에서 키가 없으면 503으로 닫았다.
+        """
         if not settings.embed_api_key:
-            if settings.on_cloud_run:
-                raise HTTPException(503, "삽입 기능이 꺼져 있습니다. WM_EMBED_API_KEY를 설정해야 켜집니다")
-            return  # 로컬 개발: 키 없이 열어 둔다
+            return  # 키 없이 열어 둔다
         if not api_key_matches(provided, settings.embed_api_key):
             log_event(
                 logger, logging.WARNING, "embed_denied", "API 키가 없거나 틀린 삽입 요청을 거절했습니다",
@@ -102,6 +114,9 @@ def create_app(
             message: Annotated[int, Form(ge=0, le=MAX_MESSAGE, description="함께 넣을 16비트 숫자")] = 0,
         ) -> Response:
             pixels = _read_image(image, settings)
+            _run(check_size, pixels)
+            # 틀린 키, 읽을 수 없는 이미지, 너무 작은 이미지는 여기까지 오지 않는다. 실제로 넣어 주는 요청만 하루 상한에 센다.
+            _count_embed(embed_quota, settings)
             marked = _run(engine.embed, pixels, message)
             ok, png = cv2.imencode(".png", marked)  # 무손실 PNG로 돌려준다
             if not ok:
@@ -151,6 +166,23 @@ def _rate_limit(limiter: RateLimiter, settings: Settings, kind: str):
             )
 
     return dependency
+
+
+def _count_embed(quota: DailyQuota, settings: Settings) -> None:
+    """삽입 한 번을 하루 상한에 센다. 상한에 닿았으면 429. 모든 주소를 합쳐 세고, 날짜는 UTC로 바뀐다."""
+    if settings.daily_embed_limit <= 0:
+        return
+    now = datetime.now(UTC)
+    if quota.consume("embeds", now.date().isoformat(), settings.daily_embed_limit):
+        return
+    log_event(logger, logging.WARNING, "embed_quota_exhausted", "오늘 넣어 줄 수 있는 워터마크 수를 다 썼습니다")
+    tomorrow = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), UTC)
+    raise HTTPException(
+        429,
+        f"오늘 워터마크를 넣을 수 있는 횟수(모두 합쳐 하루 {settings.daily_embed_limit}번)를 다 썼습니다. "
+        "내일(UTC 기준) 다시 시도해 주세요",
+        headers={"Retry-After": str(int((tomorrow - now).total_seconds()) + 1)},
+    )
 
 
 def _run(func, *args):

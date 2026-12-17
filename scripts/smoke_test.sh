@@ -4,10 +4,11 @@
 #   로컬:       bash scripts/smoke_test.sh http://localhost:8080
 #   Cloud Run:  TOKEN=$(gcloud auth print-identity-token) bash scripts/smoke_test.sh https://<서비스 주소>
 #
-#   3단계부터:  API_KEY=<삽입용 API 키> bash scripts/smoke_test.sh https://<서비스 주소>
+#   삽입용 키를 설정해 둔 서버:  API_KEY=<삽입용 API 키> bash scripts/smoke_test.sh https://<서비스 주소>
 #
 # TOKEN을 주면 Authorization 헤더에 실어 보낸다(비공개 Cloud Run 서비스 호출용).
-# API_KEY를 주면 X-API-Key 헤더에 실어 보낸다(서버에 WM_EMBED_API_KEY가 설정돼 있을 때 삽입에 필요).
+# API_KEY를 주면 X-API-Key 헤더에 실어 보낸다(서버에 WM_EMBED_API_KEY가 설정돼 있을 때만 삽입에 필요. 6단계부터 기본은 키 없이 열려 있다).
+# 한 번 돌릴 때마다 삽입의 하루 상한(WM_DAILY_EMBED_LIMIT, 기본 10건)에서 1건을 쓴다. 상한을 다 쓴 날에는 2)에서 429로 멈춘다.
 set -euo pipefail
 
 BASE_URL="${1:-http://localhost:8080}"
@@ -36,8 +37,12 @@ echo "5) 사용자 화면 (4단계부터: 첫 주소가 API 문서가 아니라 
 PAGE=$(curl -fsS "${AUTH[@]}" "${BASE_URL}/")
 if [[ "${PAGE}" == *'type="file"'* ]]; then echo "   파일 올리기 화면이 나옴"; else echo "   화면이 아님"; fi
 
+echo "6) 워터마크 넣기 화면 (6단계부터: /embed가 이미지와 숫자를 받는 화면이어야 함)"
+EMBED_PAGE=$(curl -fsS "${AUTH[@]}" "${BASE_URL}/embed" || true)
+if [[ "${EMBED_PAGE}" == *'id="embed-form"'* ]]; then echo "   워터마크 넣기 화면이 나옴"; else echo "   화면이 아님"; fi
+
 if [[ "${MARKED}" == *'"detected":true'* && "${MARKED}" == *'"message":1234'* && "${CLEAN}" == *'"detected":false'* \
-      && "${PAGE}" == *'type="file"'* ]]; then
+      && "${PAGE}" == *'type="file"'* && "${EMBED_PAGE}" == *'id="embed-form"'* ]]; then
   echo "통과"
 else
   echo "실패: 위 결과를 확인하세요" >&2

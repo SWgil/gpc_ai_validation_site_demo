@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""떠 있는 서비스에 실제 요청을 보내 3단계의 잠금이 걸려 있는지 확인한다.
+"""떠 있는 서비스에 실제 요청을 보내 3단계의 잠금과 6단계의 삽입 설정이 걸려 있는지 확인한다.
 
     기본 확인:
         python3 scripts/security_check.py https://<서비스 주소>
-    삽입용 키까지 확인:
+    삽입용 키를 설정해 둔 서버에서 올바른 키까지 확인 (삽입의 하루 상한에서 1건을 쓴다):
         API_KEY=<삽입용 API 키> python3 scripts/security_check.py https://<서비스 주소>
     호출 제한까지 확인 (요청을 수십 번 보낸다. 끝난 뒤 1분쯤은 같은 주소에서 429가 난다):
         python3 scripts/security_check.py https://<서비스 주소> --rate-limit
-    실제 Cloud Storage의 크기 제한과 덮어쓰기 차단까지 확인 (10MB 남짓을 한 번 올려 본다):
+    실제 Cloud Storage의 크기 제한과 덮어쓰기 차단까지 확인 (10MB 남짓을 한 번 올려 본다. 업로드의 하루 상한에서 2건을 쓴다):
         python3 scripts/security_check.py https://<서비스 주소> --storage
 
 확인하는 것:
-    1) 키 없이, 틀린 키로 /v1/embed를 부르면 401
+    1) /v1/embed가 서버 설정대로 동작하는지
+       - 키 없이 열어 둔 서버(6단계부터 기본): 키 없이 들어가지고, 하루 상한이 걸려 있다
+       - 삽입용 키를 설정한 서버: 키 없이, 틀린 키로 부르면 401
     2) 토큰 없이, 지어낸 토큰으로 /internal/pubsub/push를 부르면 401
     3) (--rate-limit) 한 주소에서 계속 부르면 429와 Retry-After
     4) (--storage) 한도보다 큰 파일은 버킷이 거절하고, 같은 주소로 두 번 올릴 수 없다
@@ -72,13 +74,53 @@ def check(label: str, ok: bool, detail: str = "") -> None:
         failures.append(label)
 
 
+def site_config() -> dict:
+    """화면이 읽는 서버 설정. 4단계 이전 서버처럼 이 주소가 없으면 빈 dict."""
+    status, _, raw = api("GET", "/v1/site-config")
+    if status != 200:
+        return {}
+    try:
+        config = json.loads(raw)
+    except ValueError:
+        return {}
+    return config if isinstance(config, dict) else {}
+
+
 def check_embed() -> None:
-    print("1) 워터마크 삽입은 API 키가 있어야 한다")
+    config = site_config()
+    if config.get("embed") == "open":
+        check_open_embed(config)
+    else:
+        # "key"이거나, embed 항목이 없는 6단계 이전 서버다. 이전 서버는 키가 없으면 삽입을 닫아 두었다.
+        check_keyed_embed()
+
+
+def check_open_embed(config: dict) -> None:
+    print("1) 워터마크 삽입은 키 없이 열려 있다 (서버에 WM_EMBED_API_KEY를 설정하지 않은 상태)")
+    # 이미지가 아닌 파일을 보낸다. 키 확인을 지나 이미지 검사에서 400이 나면 열려 있는 것이다.
+    # 거절된 이미지는 하루 상한에 세지 않으므로 이 확인은 상한을 쓰지 않는다.
+    body, headers = multipart(b"not an image")
+    status, _, _ = api("POST", "/v1/embed", body=body, headers=headers)
+    if status == 429:
+        print("   건너뜀: 429가 남. 분당 호출 제한에 걸렸으니 1분쯤 뒤에 다시 돌려 보세요")
+    else:
+        check("키 없이 삽입 주소에 들어가짐", status == 400, f"HTTP {status}, 이미지가 아니라서 400이어야 함")
+
+    limit = config.get("embed_daily_limit")
+    has_limit = isinstance(limit, int) and limit > 0
+    check("삽입에 하루 상한이 걸려 있음", has_limit,
+          f"하루 {limit}건" if has_limit else "WM_DAILY_EMBED_LIMIT가 0이라 누구나 횟수 제한 없이 넣을 수 있음")
+    if API_KEY:
+        print("   참고: 이 서버는 키를 받지 않는다. API_KEY는 쓰지 않았다")
+
+
+def check_keyed_embed() -> None:
+    print("1) 워터마크 삽입은 API 키가 있어야 한다 (서버에 WM_EMBED_API_KEY를 설정한 상태)")
     body, headers = multipart(SAMPLE.read_bytes())
 
     status, _, _ = api("POST", "/v1/embed", body=body, headers=headers)
     if status == 503:
-        check("키 없는 요청을 거절", True, "503: 서버에 WM_EMBED_API_KEY가 없어 삽입이 꺼져 있음")
+        check("키 없는 요청을 거절", True, "503: 6단계 이전 서버이고 WM_EMBED_API_KEY가 없어 삽입이 꺼져 있음")
         return
     check("키 없는 요청을 거절", status == 401, f"HTTP {status}, 401이어야 함")
 
@@ -87,6 +129,9 @@ def check_embed() -> None:
 
     if API_KEY:
         status, response_headers, _ = api("POST", "/v1/embed", body=body, headers={**headers, "X-API-Key": API_KEY})
+        if status == 429:
+            print("   건너뜀: 올바른 키로 불렀더니 429가 남. 삽입의 하루 상한을 다 썼거나 분당 제한에 걸림")
+            return
         ok = status == 200 and response_headers.get("Content-Type") == "image/png"
         check("올바른 키는 통과", ok, f"HTTP {status}")
     else:

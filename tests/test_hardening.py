@@ -1,6 +1,7 @@
 """3단계: 공개된 서비스에서 지켜져야 하는 것들을 API 수준에서 확인한다.
 
-    삽입(/v1/embed)은 API 키가 있어야 한다
+    삽입(/v1/embed)은 키를 설정했으면 API 키가 있어야 한다 (6단계부터: 설정하지 않으면 누구나 쓸 수 있다)
+    삽입은 하루 상한까지만 (6단계)
     push(/internal/pubsub/push)는 우리 구독의 토큰이 있어야 한다
     한 주소가 너무 많이 부르면 429
     업로드 주소는 하루 상한까지만
@@ -92,12 +93,120 @@ def test_embed_is_open_in_local_development_without_a_key(photo_png):
     assert embed(client, photo_png).status_code == 200
 
 
-def test_embed_is_closed_on_cloud_run_until_a_key_is_configured(photo_png):
+def test_embed_is_open_on_cloud_run_too_when_no_key_is_configured(photo_png):
+    # 6단계에서 바뀐 것: 전에는 Cloud Run에서 키가 없으면 503으로 닫았다. 지금은 키를 설정하지 않으면 누구나 넣을 수 있다.
     client, _, _ = make(on_cloud_run=True)
 
-    response = embed(client, photo_png, headers={"X-API-Key": ""})
+    assert embed(client, photo_png).status_code == 200
+    assert embed(client, photo_png, headers={"X-API-Key": "anything"}).status_code == 200
 
-    assert response.status_code == 503
+
+# --- 삽입의 하루 상한 (6단계) ------------------------------------------------
+
+
+def test_open_embed_ignores_a_key_header(photo_png):
+    client, _, _ = make()  # 키를 뗀 서버에 옛 명령이 키를 실어 보내도 그대로 받는다
+
+    assert embed(client, photo_png, headers={"X-API-Key": "left-over-key"}).status_code == 200
+
+
+def test_embed_stops_at_the_daily_limit(photo_png, caplog):
+    client, _, _ = make(quota=InMemoryDailyQuota(), daily_embed_limit=2)
+
+    with caplog.at_level(logging.WARNING, logger="watermark"):
+        responses = [embed(client, photo_png) for _ in range(3)]
+
+    assert [response.status_code for response in responses] == [200, 200, 429]
+    refused = responses[-1]
+    assert refused.headers["content-type"].startswith("application/json")  # 이미지가 나가지 않았다
+    assert 0 < int(refused.headers["Retry-After"]) <= 24 * 3600 + 1
+    assert "2번" in refused.json()["detail"]  # 화면이 이 문장을 그대로 보여 준다
+    assert "embed_quota_exhausted" in events(caplog)
+
+
+def test_daily_embed_limit_counts_every_address_together(photo_png):
+    client, _, _ = make(quota=InMemoryDailyQuota(), daily_embed_limit=2)
+
+    statuses = [
+        embed(client, photo_png, headers={"X-Forwarded-For": f"203.0.113.{n}"}).status_code for n in range(3)
+    ]
+
+    assert statuses == [200, 200, 429]
+
+
+def test_daily_embed_limit_is_ten_unless_configured(photo_png):
+    client, _, _ = make(quota=InMemoryDailyQuota(), rate_limit_per_minute=0)
+
+    statuses = [embed(client, photo_png).status_code for _ in range(11)]
+
+    assert statuses == [200] * 10 + [429]
+
+
+def test_rejected_images_do_not_use_up_the_daily_embed_limit(photo_png):
+    quota = InMemoryDailyQuota()
+    client, _, _ = make(quota=quota, daily_embed_limit=1)
+    not_an_image = {"image": ("x.png", b"not an image", "image/png")}
+
+    assert [client.post("/v1/embed", files=not_an_image).status_code for _ in range(3)] == [400, 400, 400]
+    assert client.post("/v1/embed", files={"image": ("in.png", photo_png, "image/png")}, data={"message": "70000"}).status_code == 422
+    assert quota.counts == {}
+    assert embed(client, photo_png).status_code == 200
+
+
+def test_images_too_small_to_mark_do_not_use_up_the_daily_embed_limit(photo_png):
+    quota = InMemoryDailyQuota()
+    client, _, _ = make(quota=quota, daily_embed_limit=1)
+    tiny = encode(make_photo_like(seed=2, height=64, width=64))  # 읽히기는 하지만 워터마크를 담기에는 작다
+
+    assert client.post("/v1/embed", files={"image": ("tiny.png", tiny, "image/png")}).status_code == 400
+    assert quota.counts == {}
+    assert embed(client, photo_png).status_code == 200
+
+
+def test_requests_refused_for_the_key_do_not_use_up_the_daily_embed_limit(photo_png):
+    quota = InMemoryDailyQuota()
+    client, _, _ = make(quota=quota, daily_embed_limit=1, embed_api_key=API_KEY)
+
+    assert embed(client, photo_png, headers={"X-API-Key": "guess"}).status_code == 401
+    assert quota.counts == {}
+    assert embed(client, photo_png, headers={"X-API-Key": API_KEY}).status_code == 200
+    assert embed(client, photo_png, headers={"X-API-Key": API_KEY}).status_code == 429  # 키가 있어도 상한은 같다
+
+
+def test_zero_disables_the_daily_embed_limit(photo_png):
+    quota = InMemoryDailyQuota()
+    client, _, _ = make(quota=quota, daily_embed_limit=0, rate_limit_per_minute=0)
+
+    assert all(embed(client, photo_png).status_code == 200 for _ in range(3))
+    assert quota.counts == {}
+
+
+def test_embeds_and_uploads_are_counted_separately(photo_png):
+    quota = InMemoryDailyQuota()
+    client, _, _ = make(quota=quota, daily_embed_limit=1, daily_upload_limit=1)
+
+    assert embed(client, photo_png).status_code == 200
+    assert client.post("/v1/uploads", json={"content_type": "image/png"}).status_code == 201
+
+    assert sorted(name for name, _day in quota.counts) == ["embeds", "uploads"]
+    assert embed(client, photo_png).status_code == 429
+    assert client.post("/v1/uploads", json={"content_type": "image/png"}).status_code == 429
+
+
+def test_daily_embed_limit_holds_without_a_shared_counter(photo_png):
+    # 업로드 흐름을 켜지 않은 서버(로컬, 1단계 구성)에는 Firestore가 없다. 그때는 서버가 메모리에 센다.
+    client = TestClient(create_app(Settings(secret_key="hardening-test-key", daily_embed_limit=1)))
+
+    assert embed(client, photo_png).status_code == 200
+    assert embed(client, photo_png).status_code == 429
+
+
+def test_detect_is_not_stopped_by_the_daily_embed_limit(photo_png):
+    client, _, _ = make(quota=InMemoryDailyQuota(), daily_embed_limit=1)
+    assert embed(client, photo_png).status_code == 200
+    assert embed(client, photo_png).status_code == 429
+
+    assert client.post("/v1/detect", files={"image": ("in.png", photo_png, "image/png")}).status_code == 200
 
 
 # --- push는 우리 구독의 토큰이 있어야 한다 -----------------------------------
@@ -263,6 +372,15 @@ def test_upload_urls_stop_at_the_daily_limit(caplog):
     assert len(storage.issued) == 2 and len(store.jobs) == 2  # 세 번째는 주소도 작업도 만들지 않았다
     assert int(start().headers["Retry-After"]) <= 24 * 3600 + 1
     assert "upload_quota_exhausted" in events(caplog)
+
+
+def test_upload_urls_stop_at_ten_a_day_unless_configured():
+    # 6단계에서 기본값을 500에서 10으로 줄였다.
+    client, _, _ = make(quota=InMemoryDailyQuota(), rate_limit_per_minute=0)
+
+    statuses = [client.post("/v1/uploads", json={"content_type": "image/png"}).status_code for _ in range(11)]
+
+    assert statuses == [201] * 10 + [429]
 
 
 def test_rejected_upload_request_does_not_use_up_the_daily_limit():
