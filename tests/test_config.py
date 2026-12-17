@@ -136,8 +136,16 @@ def test_development_key_is_refused_on_cloud_run():
         ({"WM_PUSH_AUDIENCE": "https://svc.a.run.app"}, "WM_PUSH_SERVICE_ACCOUNT"),
         ({"WM_TRUSTED_PROXY_HOPS": "0"}, "WM_TRUSTED_PROXY_HOPS"),
         ({"WM_PUSH_SIGNATURE": "skip"}, "WM_PUSH_SIGNATURE"),
+        ({"WM_C2PA": "yes"}, "WM_C2PA"),
     ],
 )
 def test_invalid_setting_is_reported_with_its_name(env, name):
     with pytest.raises(ConfigError, match=name):
         Settings.from_env(env).validate()
+
+
+def test_c2pa_check_is_on_unless_switched_off():
+    assert Settings.from_env({}).c2pa_enabled is True
+    assert Settings.from_env({"WM_C2PA": "on"}).c2pa_enabled is True
+    assert Settings.from_env({"WM_C2PA": "off"}).c2pa_enabled is False
+    assert Settings.from_env({"WM_C2PA": " OFF "}).c2pa_enabled is False

@@ -250,6 +250,25 @@ def test_container_image_includes_the_page():
     assert "app" not in ignored and "static" not in ignored and "*.js" not in ignored
 
 
+def test_container_image_includes_the_c2pa_trust_lists():
+    # 5단계의 신뢰 목록도 같은 방식으로 이미지에 들어간다. 빠지면 서버가 뜨다가 죽는다.
+    trust = REPO / "app" / "c2pa_trust"
+    assert {path.name for path in trust.iterdir()} >= {
+        "C2PA-TRUST-LIST.pem", "C2PA-TSA-TRUST-LIST.pem", "interim-anchors.pem", "interim-allowed.pem", "interim-store.cfg",
+    }
+    ignored = (REPO / ".dockerignore").read_text(encoding="utf-8").split()
+    assert "*.pem" not in ignored and "*.cfg" not in ignored and "c2pa_trust" not in ignored
+    assert "c2pa-python==" in (REPO / "requirements.txt").read_text(encoding="utf-8")
+
+
+def test_page_has_a_place_for_the_c2pa_result(client):
+    page = client.get("/").text
+    for element in ("c2pa", "c2pa-label", "c2pa-title", "c2pa-summary", "c2pa-details", "c2pa-rows"):
+        assert f'id="{element}"' in page, element
+    # 결과가 오기 전에는 보이지 않는다. 옛 결과(c2pa가 없는 것)를 볼 때도 숨긴 채로 둔다.
+    assert re.search(r'<section[^>]*id="c2pa"[^>]*hidden', page)
+
+
 # --- 화면 안의 동작 (자바스크립트) ------------------------------------------------
 
 

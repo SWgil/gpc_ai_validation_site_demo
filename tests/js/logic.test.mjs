@@ -12,10 +12,12 @@ import {
   EXAMPLES,
   binomialTail,
   checkImage,
+  describeC2pa,
   describeResult,
   fileProblem,
   formatBytes,
   formatProbability,
+  formatTime,
   loadConfig,
   requiredMatches,
   typeLabel,
@@ -363,12 +365,160 @@ test('파일 크기와 형식을 읽기 쉽게 적는다', () => {
 test('예시 결과는 실제 결과와 같은 모양이라 같은 화면으로 그려진다', () => {
   assert.equal(describeResult(EXAMPLES.found.result, 'example').tone, 'found');
   assert.equal(describeResult(EXAMPLES.none.result, 'example').tone, 'none');
-  assert.deepEqual(Object.keys(EXAMPLES.found.result).sort(), Object.keys(FOUND).sort());
-  assert.deepEqual(Object.keys(EXAMPLES.none.result).sort(), Object.keys(FOUND).sort());
+  // 서버는 5단계부터 워터마크 결과 옆에 c2pa를 함께 준다. 예시도 같은 모양이다.
+  const shape = [...Object.keys(FOUND), 'c2pa'].sort();
+  assert.deepEqual(Object.keys(EXAMPLES.found.result).sort(), shape);
+  assert.deepEqual(Object.keys(EXAMPLES.none.result).sort(), shape);
+  assert.equal(describeC2pa(EXAMPLES.found.result.c2pa).tone, 'none');
+  assert.equal(describeC2pa(EXAMPLES.none.result.c2pa).tone, 'trusted');
+  assert.deepEqual(Object.keys(EXAMPLES.none.result.c2pa).sort(), Object.keys(C2PA_TRUSTED).sort());
   // 예시의 숫자도 서로 맞아야 한다. 틀린 숫자가 적힌 예시는 잘못 가르친다.
   for (const { result } of Object.values(EXAMPLES)) {
     assert.ok(Math.abs(result.p_value - binomialTail(result.matched_bits, result.total_bits)) / result.p_value < 0.01);
     assert.equal(result.detected, result.p_value < result.threshold);
   }
   assert.match(describeResult(EXAMPLES.found.result, 'example').rows.at(-1).value, /예시/);
+});
+
+// --- C2PA 검증 결과 -------------------------------------------------------------
+
+// 서버(app/c2pa_check.py)가 주는 것과 같은 모양.
+const C2PA_TRUSTED = {
+  status: 'trusted', trust_list: 'c2pa',
+  signer: { issuer: '어느 회사', common_name: '어느 회사 서명 인증서', algorithm: 'Es256', signed_at: '2026-12-01T03:20:00+00:00' },
+  claim_generator: '어느 생성 도구 2.1', title: null,
+  actions: ['c2pa.created'], digital_source_types: ['trainedAlgorithmicMedia'], ai_generated: true,
+  ingredient_count: 0, manifest_count: 1, issues: [], method: 'c2pa-python 0.39.1',
+};
+
+function row(view, label) {
+  return view.rows.find((item) => item.label === label);
+}
+
+test('C2PA 정보가 없는 결과에는 칸을 그리지 않는다', () => {
+  // 검증을 끈 서버의 결과, 이 기능이 생기기 전에 저장된 결과가 이렇다.
+  assert.equal(describeC2pa(undefined), null);
+  assert.equal(describeC2pa(null), null);
+  assert.equal(describeC2pa({}), null);
+});
+
+test('자격 증명이 없으면 없다고 알리되, AI가 아니라는 뜻은 아니라고 덧붙인다', () => {
+  const view = describeC2pa({ status: 'none', method: 'c2pa-python 0.39.1' });
+
+  assert.equal(view.tone, 'none');
+  assert.equal(view.label, '정보 없음');
+  assert.match(view.summary, /AI가 만들지 않았다고 볼 수는 없습니다/);
+  assert.deepEqual(view.rows, [{ label: '검증 방식', value: 'c2pa-python 0.39.1' }]);
+});
+
+test('신뢰 목록에 있는 서명자의 서명은 확인됨으로 보여 주고, 무엇이 적혀 있는지 풀어 쓴다', () => {
+  const view = describeC2pa(C2PA_TRUSTED);
+
+  assert.equal(view.tone, 'trusted');
+  assert.equal(view.label, '확인됨');
+  assert.match(view.summary, /어느 회사의 인증서로 서명됐고/);
+  assert.match(view.summary, /AI가 만든 이미지라고 적혀 있습니다/);
+  // 적힌 내용이 사실이라고 이 서비스가 보증하는 것은 아니다.
+  assert.match(view.summary, /사실인지 확인한 것은 아닙니다/);
+  assert.equal(row(view, '서명자').value, '어느 회사 · 어느 회사 서명 인증서');
+  assert.equal(row(view, '신뢰 목록').value, 'C2PA 공식 신뢰 목록');
+  assert.equal(row(view, '서명 시각').value, '2026-12-01 03:20 (UTC)');
+  assert.equal(row(view, '기록을 만든 도구').value, '어느 생성 도구 2.1');
+  assert.equal(row(view, '출처 유형').value, 'AI가 생성');
+  assert.equal(row(view, '작업 기록').value, '새로 만듦');
+  assert.equal(row(view, '재료로 쓴 파일'), undefined);
+  assert.equal(view.rows.at(-1).value, 'c2pa-python 0.39.1');
+});
+
+test('임시 목록으로 믿게 된 서명자는 그 목록 이름으로 구분해 보여 준다', () => {
+  const view = describeC2pa({ ...C2PA_TRUSTED, trust_list: 'interim' });
+
+  assert.equal(view.tone, 'trusted');
+  assert.match(row(view, '신뢰 목록').value, /^임시 신뢰 목록/);
+});
+
+test('서명은 맞지만 목록에 없는 서명자는 확인됨이라고 하지 않는다', () => {
+  const view = describeC2pa({ ...C2PA_TRUSTED, status: 'valid', trust_list: null });
+
+  assert.equal(view.tone, 'valid');
+  assert.equal(view.label, '서명자 미확인');
+  assert.match(view.title, /서명자를 확인할 수 없습니다/);
+  assert.match(view.summary, /누구나 만들어 서명할 수 있으므로/);
+  assert.equal(row(view, '신뢰 목록').value, '목록에 없음');
+  // AI라고 적혀 있다는 사실은 전하되, 보증되지 않은 내용이라는 말이 앞에 온다.
+  assert.match(view.summary, /알 수 없습니다\. 기록에는 AI가 만든 이미지라고 적혀 있습니다/);
+});
+
+test('서명 뒤에 이미지가 바뀌었으면 검증 실패이고, 무엇이 걸렸는지 말로 알려 준다', () => {
+  const view = describeC2pa({
+    ...C2PA_TRUSTED,
+    status: 'invalid',
+    trust_list: null,
+    issues: [{ code: 'assertion.dataHash.mismatch', explanation: 'asset hash error' }],
+  });
+
+  assert.equal(view.tone, 'invalid');
+  assert.equal(view.label, '검증 실패');
+  assert.match(view.summary, /^서명한 뒤에 이미지 내용이 바뀌었습니다\. 이 파일에 적힌 출처 정보는 믿을 수 없습니다/);
+  assert.equal(view.rows[0].label, '검증에서 걸린 것');
+  // 검증에 실패한 기록의 "AI가 만들었다"는 말은 요약에 옮기지 않는다.
+  assert.doesNotMatch(view.summary, /AI/);
+});
+
+test('표에 없는 실패 코드는 코드와 라이브러리의 설명을 그대로 보여 준다', () => {
+  const view = describeC2pa({
+    ...C2PA_TRUSTED, status: 'invalid', issues: [{ code: 'some.new.code', explanation: 'something failed' }],
+  });
+
+  assert.equal(row(view, '검증에서 걸린 것').value, 'some.new.code: something failed');
+});
+
+test('기록이 깨져 서명자조차 읽지 못한 경우에도 화면을 그린다', () => {
+  const view = describeC2pa({
+    status: 'invalid',
+    issues: [{ code: 'manifest.unreadable', explanation: 'Decoding: claim could not be converted' }],
+    method: 'c2pa-python 0.39.1',
+  });
+
+  assert.equal(view.tone, 'invalid');
+  assert.match(view.summary, /^자격 증명이 깨져 있어 읽을 수 없습니다/);
+  assert.deepEqual(view.rows.map((item) => item.label), ['검증에서 걸린 것', '검증 방식']);
+});
+
+test('확인하지 못한 경우는 워터마크 결과와 무관하다고 알린다', () => {
+  const failed = describeC2pa({ status: 'unavailable' });
+  const remote = describeC2pa({ status: 'unavailable', reason: 'remote_manifest', method: 'c2pa-python 0.39.1' });
+  const unknown = describeC2pa({ status: '서버가 나중에 추가한 값' });
+
+  assert.equal(failed.tone, 'unavailable');
+  assert.match(failed.summary, /워터마크 결과에는 영향이 없습니다/);
+  assert.deepEqual(failed.rows, []);
+  assert.match(remote.title, /파일 밖에 있습니다/);
+  assert.match(remote.summary, /받으러 가지 않으므로/);
+  assert.equal(unknown.tone, 'unavailable');
+});
+
+test('타임스탬프가 없거나 이름이 비어 있어도 빈칸 없이 적는다', () => {
+  const view = describeC2pa({
+    ...C2PA_TRUSTED,
+    status: 'valid',
+    signer: { issuer: null, common_name: null, algorithm: null, signed_at: null },
+    digital_source_types: ['somethingNew'], actions: ['com.example.custom'], ai_generated: false, ingredient_count: 2,
+  });
+
+  assert.match(view.summary, /이름이 적히지 않은 서명자/);
+  assert.equal(row(view, '서명자').value, '적혀 있지 않음');
+  assert.equal(row(view, '서명 시각').value, '타임스탬프 없음');
+  // 표에 없는 값은 적힌 그대로 보여 준다.
+  assert.equal(row(view, '출처 유형').value, 'somethingNew');
+  assert.equal(row(view, '작업 기록').value, 'com.example.custom');
+  assert.equal(row(view, '재료로 쓴 파일').value, '2개');
+  assert.equal(row(view, '서명 방식'), undefined);
+  assert.doesNotMatch(view.summary, /AI/);
+});
+
+test('시각은 UTC로 분까지 적고, 읽을 수 없으면 받은 그대로 둔다', () => {
+  assert.equal(formatTime('2024-08-06T21:53:37+00:00'), '2024-08-06 21:53 (UTC)');
+  assert.equal(formatTime('2026-12-17T16:30:00+09:00'), '2026-12-17 07:30 (UTC)');
+  assert.equal(formatTime('언젠가'), '언젠가');
 });

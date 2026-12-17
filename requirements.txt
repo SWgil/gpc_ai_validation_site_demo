@@ -11,6 +11,10 @@ Pillow==13.0.0
 google-cloud-storage==3.18.1
 google-cloud-firestore==2.34.3
 
+# 5단계(C2PA 검증)에서 쓰는 공식 구현(c2pa-rs)의 파이썬 바인딩. WM_C2PA=off이면 불러오지 않는다.
+# Rust로 만든 라이브러리가 휠 안에 들어 있어 따로 설치할 시스템 패키지는 없다.
+c2pa-python==0.39.1
+
 # blind-watermark==0.4.4 는 여기 적지 않고 `pip install --no-deps`로 따로 설치한다.
 # 이 패키지가 화면 출력 기능이 든 opencv-python을 끌어오는데, 서버 컨테이너에는
 # 그에 필요한 시스템 라이브러리(libxcb 등)가 없어 import가 실패하기 때문이다.

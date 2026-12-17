@@ -20,6 +20,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
 from pydantic import BaseModel
 
+from . import provenance
 from .config import Settings
 from .images import ImageRejected, decode_image, detection_payload, too_large_error
 from .jobs import DONE, FAILED, PENDING, Job, JobStore
@@ -49,6 +50,7 @@ def build_router(
     *,
     push_verifier: PushVerifier | None = None,
     daily_quota: DailyQuota | None = None,
+    c2pa_checker: provenance.C2paChecker | None = None,
     limit_writes: Callable[..., None],
     limit_reads: Callable[..., None],
 ) -> APIRouter:
@@ -56,7 +58,7 @@ def build_router(
     if settings.serves_api:
         _add_api_routes(router, settings, store, storage, daily_quota, limit_writes, limit_reads)
     if settings.serves_worker:
-        _add_worker_routes(router, settings, engine, store, storage, push_verifier)
+        _add_worker_routes(router, settings, engine, store, storage, push_verifier, c2pa_checker)
     return router
 
 
@@ -144,6 +146,7 @@ def _add_worker_routes(
     store: JobStore | None,
     storage: UploadStorage | None,
     push_verifier: PushVerifier | None,
+    c2pa_checker: provenance.C2paChecker | None,
 ) -> None:
     def require_pubsub(authorization: Annotated[str | None, Header()] = None) -> None:
         """이 요청이 우리 push 구독에서 온 것인지 확인한다. 통과해야 아래 함수가 돈다."""
@@ -192,7 +195,7 @@ def _add_worker_routes(
             logger.info("처리할 것이 없는 작업입니다: %s", job_id)
             return Response(status_code=204)
 
-        result, error = _detect(bucket, job, settings, engine)
+        result, error = _detect(bucket, job, settings, engine, c2pa_checker)
         status = DONE if error is None else FAILED
         if jobs.finish(job_id, status=status, result=result, error=error, now=datetime.now(UTC)):
             log_event(logger, logging.INFO, "job_finished", f"작업 {job_id}: {status}", job_id=job_id, status=status)
@@ -220,13 +223,19 @@ def _attributes(envelope: Any) -> dict:
 
 
 def _detect(
-    bucket: UploadStorage, job: Job, settings: Settings, engine: WatermarkEngine
+    bucket: UploadStorage,
+    job: Job,
+    settings: Settings,
+    engine: WatermarkEngine,
+    c2pa_checker: provenance.C2paChecker | None,
 ) -> tuple[dict | None, str | None]:
     """파일을 내려받아 검출한다. (결과, 오류 문구) 중 하나만 채워 돌려준다."""
     try:
         data = bucket.download(job.object_name, settings.max_upload_bytes)
         pixels = decode_image(data, settings)
-        return detection_payload(engine.detect(pixels), pixels), None
+        detection = engine.detect(pixels)
+        # C2PA는 화소가 아니라 파일 자체에 붙어 있다. 그래서 풀어 낸 화소가 아니라 내려받은 바이트를 그대로 넘긴다.
+        return detection_payload(detection, pixels, provenance.checked(c2pa_checker, data)), None
     except ObjectMissing:
         return None, "올라온 파일을 찾을 수 없습니다"
     except ObjectTooLarge:
