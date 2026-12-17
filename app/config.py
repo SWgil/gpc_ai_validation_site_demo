@@ -59,6 +59,9 @@ class Settings:
     # 4단계(사용자 화면). 화면이 요청을 보낼 수 있는 곳의 목록(CSP)에 넣는 업로드 주소.
     upload_origin: str = GCS_ORIGIN
 
+    # 5단계(C2PA 검증). 끄면 검출 응답에 "c2pa" 자리가 나오지 않는다.
+    c2pa_enabled: bool = True
+
     @property
     def uses_dev_key(self) -> bool:
         return self.secret_key == DEV_SECRET_KEY
@@ -136,7 +139,17 @@ class Settings:
             project_id=env.get("GOOGLE_CLOUD_PROJECT") or defaults.project_id,
             # 로컬 에뮬레이터를 쓸 때는 업로드 주소가 에뮬레이터로 바뀐다(app/gcp.py의 EmulatorUploadStorage).
             upload_origin=(env.get("STORAGE_EMULATOR_HOST") or defaults.upload_origin).rstrip("/"),
+            c2pa_enabled=_switch(env, "WM_C2PA", defaults.c2pa_enabled),
         )
+
+
+def _switch(env: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = (env.get(name) or "").strip().lower()
+    if raw == "":
+        return default
+    if raw in ("on", "off"):
+        return raw == "on"
+    raise ConfigError(f"{name}는 on 또는 off여야 합니다: {raw!r}")
 
 
 def _number(env: Mapping[str, str], name: str, convert, default):

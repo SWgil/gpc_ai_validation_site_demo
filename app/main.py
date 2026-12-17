@@ -9,6 +9,7 @@
 2단계의 업로드 흐름(/v1/uploads, /v1/jobs, /internal/pubsub/push)은 app/upload_flow.py에 있다.
 3단계에서 붙은 것: 삽입에 API 키(app/security.py), 호출 제한(app/limits.py), 구조화 로그(app/logs.py).
 4단계에서 붙은 것: 첫 화면과 그 파일, 화면용 설정(/v1/site-config). 모두 app/site.py에 있다.
+5단계에서 붙은 것: 검출 결과 옆에 C2PA 검증 결과("c2pa"). app/provenance.py, app/c2pa_check.py.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import Response
 from fastapi.security import APIKeyHeader
 
+from . import provenance
 from .config import Settings
 from .images import ImageRejected, decode_image, detection_payload
 from .jobs import JobStore
@@ -46,8 +48,13 @@ def create_app(
     upload_storage: UploadStorage | None = None,
     push_verifier: PushVerifier | None = None,
     daily_quota: DailyQuota | None = None,
+    c2pa_checker: provenance.C2paChecker | None = None,
 ) -> FastAPI:
-    """서버를 만든다. `job_store`와 `upload_storage`를 주지 않으면 업로드 흐름은 꺼진 채로 뜬다."""
+    """서버를 만든다.
+
+    `job_store`와 `upload_storage`를 주지 않으면 업로드 흐름은 꺼진 채로 뜬다.
+    `c2pa_checker`를 주지 않으면 C2PA 검증 없이 워터마크 결과만 돌려준다.
+    """
     settings.validate()
     engine = WatermarkEngine(settings.secret_key, settings.false_positive_rate)
     if settings.uses_dev_key:
@@ -55,7 +62,7 @@ def create_app(
     if not settings.embed_api_key and not settings.on_cloud_run:
         logger.warning("WM_EMBED_API_KEY가 없어 /v1/embed를 누구나 부를 수 있습니다. 로컬 개발에서만 이렇게 두세요.")
 
-    app = FastAPI(title="워터마크 검출 실습 API", version="0.4.0")
+    app = FastAPI(title="워터마크 검출 실습 API", version="0.5.0")
     app.add_middleware(TraceMiddleware, project_id=settings.project_id)
 
     limit_writes = _rate_limit(RateLimiter(settings.rate_limit_per_minute), settings, "write")
@@ -103,9 +110,11 @@ def create_app(
 
         @app.post("/v1/detect", dependencies=[Depends(limit_writes)])
         def detect(image: Annotated[UploadFile, File(description="PNG, JPEG, WebP 이미지")]) -> dict:
-            pixels = _read_image(image, settings)
+            data = _read_upload(image, settings)
+            pixels = _decode(data, settings)
             result = _run(engine.detect, pixels)
-            return detection_payload(result, pixels)
+            # C2PA는 화소가 아니라 파일 자체에 붙어 있다. 그래서 풀어 낸 화소가 아니라 받은 바이트를 그대로 넘긴다.
+            return detection_payload(result, pixels, provenance.checked(c2pa_checker, data))
 
     app.include_router(
         build_router(
@@ -115,6 +124,7 @@ def create_app(
             upload_storage,
             push_verifier=push_verifier,
             daily_quota=daily_quota,
+            c2pa_checker=c2pa_checker,
             limit_writes=limit_writes,
             limit_reads=limit_reads,
         )
@@ -152,8 +162,15 @@ def _run(func, *args):
 
 def _read_image(upload: UploadFile, settings: Settings) -> np.ndarray:
     """업로드된 파일을 검사하고 BGR uint8 배열로 바꾼다."""
+    return _decode(_read_upload(upload, settings), settings)
+
+
+def _read_upload(upload: UploadFile, settings: Settings) -> bytes:
     # 한도보다 1바이트 더 읽어 보면, 전체를 메모리에 올리지 않고도 초과 여부를 알 수 있다.
-    data = upload.file.read(settings.max_upload_bytes + 1)
+    return upload.file.read(settings.max_upload_bytes + 1)
+
+
+def _decode(data: bytes, settings: Settings) -> np.ndarray:
     try:
         return decode_image(data, settings)
     except ImageRejected as error:
@@ -164,12 +181,18 @@ def _app_from_environment() -> FastAPI:
     settings = Settings.from_env()
     # 표준 출력으로 나간 로그는 Cloud Run이 Cloud Logging에 모아 준다. Cloud Run 위에서는 JSON으로 쓴다.
     configure_logging(settings.log_format)
-    if not settings.upload_flow_enabled:
-        return create_app(settings)
-    # Google Cloud 라이브러리는 업로드 흐름을 켰을 때만 불러온다. 1단계만 쓸 때는 필요 없고 시작도 빨라진다.
-    from .gcp import build_backends
+    backends: dict = {}
+    if settings.c2pa_enabled:
+        # C2PA 라이브러리도 켰을 때만 불러온다. 신뢰 목록은 이미지에 함께 든 파일에서 읽는다(app/c2pa_trust/).
+        from .c2pa_check import C2paVerifier, bundled_trust_lists
 
-    return create_app(settings, **build_backends(settings))
+        backends["c2pa_checker"] = C2paVerifier(bundled_trust_lists())
+    if settings.upload_flow_enabled:
+        # Google Cloud 라이브러리는 업로드 흐름을 켰을 때만 불러온다. 1단계만 쓸 때는 필요 없고 시작도 빨라진다.
+        from .gcp import build_backends
+
+        backends.update(build_backends(settings))
+    return create_app(settings, **backends)
 
 
 # uvicorn이 `app.main:app`으로 불러 쓰는 실제 서버 객체
