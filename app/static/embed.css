@@ -1,0 +1,111 @@
+/* 워터마크 넣기 화면(/embed)에만 쓰는 모양. 색과 버튼, 파일 한 줄 같은 공통 모양은 app.css의 것을 그대로 쓴다. */
+
+.site-nav a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* --- 입력 칸 ----------------------------------------------------------------- */
+
+.embed-form {
+  display: grid;
+  gap: 18px;
+}
+
+.embed-form > .button {
+  justify-self: start;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  font: inherit;
+}
+
+.input-short {
+  max-width: 12em;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.field-hint {
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+}
+
+.field-error {
+  color: var(--error);
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.picked-change {
+  flex: none;
+  margin-left: auto;
+}
+
+/* --- 결과 -------------------------------------------------------------------- */
+
+.compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.compare figure {
+  margin: 0;
+  min-width: 0;
+}
+
+.compare img {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.compare figcaption {
+  margin-top: 6px;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  text-align: center;
+}
+
+.compare-note,
+.next-step {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+a.button {
+  text-decoration: none;
+}
+
+@media (max-width: 480px) {
+  .compare {
+    grid-template-columns: 1fr;
+  }
+
+  .picked-change {
+    padding-inline: 12px;
+  }
+}

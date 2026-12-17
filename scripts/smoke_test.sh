@@ -36,8 +36,12 @@ echo "5) 사용자 화면 (4단계부터: 첫 주소가 API 문서가 아니라 
 PAGE=$(curl -fsS "${AUTH[@]}" "${BASE_URL}/")
 if [[ "${PAGE}" == *'type="file"'* ]]; then echo "   파일 올리기 화면이 나옴"; else echo "   화면이 아님"; fi
 
+echo "6) 워터마크 넣기 화면 (6단계부터: /embed가 API 키를 받는 칸이 있는 화면이어야 함)"
+EMBED_PAGE=$(curl -fsS "${AUTH[@]}" "${BASE_URL}/embed" || true)
+if [[ "${EMBED_PAGE}" == *'type="password"'* ]]; then echo "   워터마크 넣기 화면이 나옴"; else echo "   화면이 아님"; fi
+
 if [[ "${MARKED}" == *'"detected":true'* && "${MARKED}" == *'"message":1234'* && "${CLEAN}" == *'"detected":false'* \
-      && "${PAGE}" == *'type="file"'* ]]; then
+      && "${PAGE}" == *'type="file"'* && "${EMBED_PAGE}" == *'type="password"'* ]]; then
   echo "통과"
 else
   echo "실패: 위 결과를 확인하세요" >&2

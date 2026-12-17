@@ -172,6 +172,7 @@ def test_site_config_tells_the_page_the_limits(client):
         "min_side": 128,
         "content_types": ["image/png", "image/jpeg", "image/webp"],
         "job_retention_days": 7,
+        "embed": "key",  # 6단계: 넣기 화면용. 자세한 확인은 tests/test_embed_site.py
     }
 
 
@@ -233,13 +234,12 @@ def test_page_script_only_calls_routes_that_exist():
     assert "/v1/jobs/{job_id}" in routes
 
 
-def test_page_never_offers_embedding():
-    # 삽입에는 API 키가 필요하다. 공개 화면이 삽입을 부르려면 키를 화면에 실어야 하므로, 아예 부르지 않는다.
-    for path in STATIC_DIR.iterdir():
-        if path.suffix in (".html", ".js", ".mjs"):
-            text = path.read_text(encoding="utf-8")
-            assert "/v1/embed" not in text, path.name
-            assert "X-API-Key" not in text, path.name
+def test_check_page_never_calls_embedding():
+    # 확인 화면은 키 없이 누구나 쓴다. 삽입은 따로 둔 넣기 화면(/embed, 6단계)만 부르고, 그 화면은 키를 사용자에게서 받는다.
+    for name in ("index.html", "app.js", "logic.mjs"):
+        text = (STATIC_DIR / name).read_text(encoding="utf-8")
+        assert "/v1/embed" not in text, name
+        assert "X-API-Key" not in text, name
 
 
 def test_container_image_includes_the_page():
