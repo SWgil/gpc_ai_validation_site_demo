@@ -6,6 +6,7 @@ Cloud Run은 설정을 환경 변수로 넘겨주는 것이 기본이다(`gcloud
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -17,6 +18,10 @@ ROLE_ALL = "all"  # 모든 경로 (기본값)
 ROLE_API = "api"  # 바깥에서 부르는 경로만: 검출, 삽입, 업로드 주소 발급, 결과 조회
 ROLE_WORKER = "worker"  # Pub/Sub push를 받아 검출하는 경로만
 ROLES = (ROLE_ALL, ROLE_API, ROLE_WORKER)
+
+# 브라우저가 버킷에 파일을 직접 올릴 때 요청이 가는 곳. 실제 Cloud Storage의 signed URL은 이 주소로 시작한다.
+GCS_ORIGIN = "https://storage.googleapis.com"
+_ORIGIN = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")  # 주소의 "어디"까지만: https://호스트[:포트]
 
 
 class ConfigError(ValueError):
@@ -51,6 +56,9 @@ class Settings:
     log_format: str = "text"  # text(사람이 읽기 좋음) 또는 json(Cloud Logging이 필드를 알아봄)
     project_id: str = ""  # 로그를 요청 추적(trace)과 묶을 때 쓰는 프로젝트 ID
 
+    # 4단계(사용자 화면). 화면이 요청을 보낼 수 있는 곳의 목록(CSP)에 넣는 업로드 주소.
+    upload_origin: str = GCS_ORIGIN
+
     @property
     def uses_dev_key(self) -> bool:
         return self.secret_key == DEV_SECRET_KEY
@@ -83,6 +91,11 @@ class Settings:
             raise ConfigError(f"WM_PUSH_SIGNATURE는 verify 또는 cloud-run이어야 합니다: {self.push_signature!r}")
         if self.trusted_proxy_hops < 1:
             raise ConfigError("WM_TRUSTED_PROXY_HOPS는 1 이상이어야 합니다")
+        if not _ORIGIN.fullmatch(self.upload_origin):
+            # 이 값은 응답 헤더(CSP)에 그대로 들어간다. 주소 모양이 아닌 값이 섞이면 정책이 깨지거나 느슨해진다.
+            raise ConfigError(
+                f"STORAGE_EMULATOR_HOST는 http://localhost:4443 같은 주소여야 합니다: {self.upload_origin!r}"
+            )
         if self.on_cloud_run and self.uses_dev_key:
             # 개발용 키는 저장소에 공개돼 있다. 그 키로 띄우면 누구나 같은 워터마크를 만들 수 있다.
             raise ConfigError(
@@ -121,6 +134,8 @@ class Settings:
             on_cloud_run=on_cloud_run,
             log_format=env.get("WM_LOG_FORMAT") or ("json" if on_cloud_run else "text"),
             project_id=env.get("GOOGLE_CLOUD_PROJECT") or defaults.project_id,
+            # 로컬 에뮬레이터를 쓸 때는 업로드 주소가 에뮬레이터로 바뀐다(app/gcp.py의 EmulatorUploadStorage).
+            upload_origin=(env.get("STORAGE_EMULATOR_HOST") or defaults.upload_origin).rstrip("/"),
         )
 
 

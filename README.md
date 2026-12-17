@@ -1,13 +1,14 @@
 # 워터마크 검출 실습
 
-이미지에 보이지 않는 워터마크를 넣고, 올라온 이미지에 그 워터마크가 있는지 판정하는 작은 API 서버입니다.
+이미지에 보이지 않는 워터마크를 넣고, 올라온 이미지에 그 워터마크가 있는지 판정하는 작은 서비스입니다. API 서버와, 그 위에 얹은 사용자 화면으로 이뤄져 있습니다.
 Google Cloud 위에 단계별로 붙여 나갑니다.
 
 - 1단계(1~7장): 검출 API를 만들어 로컬에서 돌려 보고, 컨테이너로 Cloud Run에 올립니다.
 - 2단계(8장): 파일을 Cloud Storage에 직접 올리고, Pub/Sub으로 검출을 넘기고, 결과를 Firestore에 저장합니다.
 - 3단계(9장): 서비스를 공개해도 버티도록 앱에 잠금(API 키, push 토큰 검증, 호출 제한, Secret Manager)을 넣고, 로그와 알림을 붙입니다.
-- 4단계(공격 실험)는 이 위에 이어서 붙입니다.
-- 텍스트 워터마크는 넣지 않았습니다. 공개 도구(MarkLLM 등)는 언어 모델을 함께 띄워야 해서 CPU 컨테이너에는 무겁습니다. GPU를 켜는 4단계에서 다루는 편이 맞습니다.
+- 4단계(10장): 서비스의 첫 주소에 사용자가 쓰는 화면을 붙입니다. 이미지를 끌어다 놓으면 결과를 사람이 읽는 말로 보여 줍니다.
+- 5단계(공격 실험)는 이 위에 이어서 붙입니다.
+- 텍스트 워터마크는 넣지 않았습니다. 공개 도구(MarkLLM 등)는 언어 모델을 함께 띄워야 해서 CPU 컨테이너에는 무겁습니다. GPU를 켜는 공격 실험 단계에서 다루는 편이 맞습니다.
 
 ## 단계와 태그
 
@@ -18,7 +19,8 @@ Google Cloud 위에 단계별로 붙여 나갑니다.
 | `stage-1` | 검출 API |
 | `stage-2` | 업로드 흐름 |
 | `stage-3` | 보안과 운영 |
-| `stage-4` | 공격 실험 (예정) |
+| `stage-4` | 사용자 화면 |
+| `stage-5` | 공격 실험 (예정) |
 
 ```bash
 git tag -n                 # 태그와 설명을 본다
@@ -41,8 +43,11 @@ watermark-detector/
 │   ├── gcp.py         2단계: Firestore와 Cloud Storage에 실제로 붙는 구현
 │   ├── security.py    3단계: 삽입용 API 키 비교, push 토큰 검증
 │   ├── limits.py      3단계: 주소별 호출 제한, 하루 상한 규칙
-│   └── logs.py        3단계: Cloud Logging용 JSON 로그
-├── tests/             자동 테스트 186개 (그중 13개는 에뮬레이터가 떠 있을 때만 돈다)
+│   ├── logs.py        3단계: Cloud Logging용 JSON 로그
+│   ├── site.py        4단계: 화면과 그 파일 내주기, 보안 헤더, 화면용 설정
+│   └── static/        4단계: 사용자 화면 (index.html, app.css, app.js, logic.mjs, favicon.svg)
+├── tests/             자동 테스트 211개 (그중 13개는 에뮬레이터가 떠 있을 때만 돈다)
+│   └── js/            4단계: 화면 동작 테스트 21개 (node로 돈다. pytest가 함께 돌려 준다)
 ├── scripts/
 │   ├── smoke_test.sh        떠 있는 서버에 실제 요청을 보내 1단계 API 확인
 │   ├── upload_flow_test.py  떠 있는 서버에 실제 요청을 보내 2단계 흐름 확인
@@ -50,6 +55,7 @@ watermark-detector/
 │   └── local_emulators.sh   로컬 에뮬레이터에 버킷, 토픽, 구독 만들기
 ├── deploy/bucket-lifecycle.json   버킷의 자동 삭제 규칙
 ├── deploy/alert-*.json            3단계: 알림 정책 세 개 (5xx, dead-letter, 거절된 요청)
+├── deploy/bucket-cors.json        4단계: 브라우저가 버킷에 직접 올릴 수 있게 하는 설정
 ├── docker-compose.yml      로컬 에뮬레이터 (Firestore, Pub/Sub, Cloud Storage)
 ├── samples/sample.jpg      시험용 이미지 (난수로 만든 그림)
 ├── Dockerfile
@@ -59,13 +65,16 @@ watermark-detector/
 
 | 경로 | 하는 일 |
 |---|---|
+| `GET /` | (4단계) 사용자 화면. 이미지를 올리고 결과를 본다 |
 | `GET /health` | 서버가 살아 있는지 확인 |
 | `POST /v1/embed` | 이미지(`image`)와 숫자(`message`, 0~65535)를 받아 워터마크가 든 PNG를 돌려줌. 3단계부터 `X-API-Key` 필요 |
 | `POST /v1/detect` | 이미지(`image`)를 받아 워터마크 유무를 JSON으로 돌려줌 |
-| `GET /docs` | 브라우저에서 직접 눌러 볼 수 있는 API 문서 |
+| `GET /docs` | 브라우저에서 직접 눌러 볼 수 있는 API 문서 (개발자용) |
 | `POST /v1/uploads` | (2단계) 작업을 만들고 파일을 올릴 주소를 돌려줌 |
 | `GET /v1/jobs/{job_id}` | (2단계) 작업 상태와 검출 결과를 돌려줌 |
 | `POST /internal/pubsub/push` | (2단계) Pub/Sub이 "파일이 올라왔다"는 알림을 전달하는 곳. 3단계부터 앱이 토큰을 검증 |
+| `GET /v1/site-config` | (4단계) 화면이 알아야 하는 한도(형식, 용량, 업로드 흐름이 켜져 있는지) |
+| `GET /static/…` | (4단계) 화면이 쓰는 파일 |
 
 ## 2. 동작 원리
 
@@ -125,7 +134,7 @@ uvicorn app.main:app --port 8080           # 서버를 8080 포트에 띄운다
 다른 터미널에서 확인합니다.
 
 ```bash
-bash scripts/smoke_test.sh http://localhost:8080   # 상태 확인 → 삽입 → 검출 → 원본 검출을 차례로 보낸다
+bash scripts/smoke_test.sh http://localhost:8080   # 상태 확인 → 삽입 → 검출 → 원본 검출 → 화면을 차례로 확인한다
 ```
 
 직접 요청을 보내려면 이렇게 합니다.
@@ -136,7 +145,8 @@ curl -F "image=@marked.png" http://localhost:8080/v1/detect           # 검출�
 curl -F "image=@samples/sample.jpg" http://localhost:8080/v1/detect   # 검출 안 됨이 나와야 함
 ```
 
-브라우저에서 `http://localhost:8080/docs`를 열면 파일을 골라 눌러 볼 수 있습니다.
+브라우저에서 `http://localhost:8080/`을 열면 사용자 화면이 나옵니다(4단계, 10장). 위에서 만든 `marked.png`를 끌어다 놓으면 검출됐다고 나옵니다.
+`http://localhost:8080/docs`에는 개발자용 API 문서가 그대로 있습니다.
 
 ### 컨테이너로 실행
 
@@ -343,7 +353,7 @@ gcloud projects delete $PROJECT_ID                                # 또는 프�
 
 ## 6. 알려진 한계
 
-4단계 공격 실험의 출발점이 됩니다.
+5단계 공격 실험의 출발점이 됩니다.
 
 - 크기 변경, 잘라내기, 회전에 약합니다. 블록 위치가 어긋나면 비트를 읽지 못합니다.
 - 서명 48비트가 모든 이미지에 똑같이 들어갑니다. 워터마크가 든 이미지를 여러 장 모으면 공통 신호를 추정해 지우거나 다른 이미지에 옮겨 심는 공격을 생각할 수 있습니다.
@@ -464,7 +474,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8080      # 서버를 띄운다
 
 ```bash
 python3 scripts/upload_flow_test.py http://localhost:8080   # 워터마크 있는 이미지, 원본, 이미지 아닌 파일을 차례로 올려 결과를 본다
-python -m pytest                                            # 위 환경 변수가 있으면 건너뛰던 13개까지 186개가 모두 돈다
+python -m pytest                                            # 위 환경 변수가 있으면 건너뛰던 13개까지 211개가 모두 돈다
 docker compose down                                         # 에뮬레이터를 내린다 (데이터도 사라진다)
 ```
 
@@ -731,7 +741,7 @@ gcloud iam service-accounts delete $PUSH_SA                         # push용 �
 - `--concurrency=1`이라 검출 중인 인스턴스는 조회 요청을 받지 못합니다. 인스턴스가 모두 검출 중이면 조회가 잠시 기다리거나 429를 받습니다.
 - 인스턴스가 꽉 차서 push가 429를 받은 것도 전달 실패로 셉니다. 한꺼번에 많이 올리면 정상 메시지가 dead-letter로 갈 수 있습니다.
 - 주소만 받고 올리지 않은 작업은 `pending`으로 남았다가 7일 뒤 TTL로 지워집니다.
-- 브라우저에서 직접 올리려면 버킷에 CORS 설정이 필요합니다. 지금은 스크립트와 `curl`로만 올립니다.
+- 브라우저에서 직접 올리려면 버킷에 CORS 설정이 필요합니다. 지금은 스크립트와 `curl`로만 올립니다. → 4단계에서 화면과 함께 넣음(10-3, 10-6).
 - 작업 ID를 아는 사람은 결과를 볼 수 있습니다. ID가 무작위 128비트라 짐작할 수는 없지만, 사용자별 권한 확인은 없습니다. → 그대로(9-13).
 - `WM_SECRET_KEY`는 여전히 환경 변수입니다. → Secret Manager로 옮김(9-5).
 
@@ -897,7 +907,7 @@ gcloud services enable secretmanager.googleapis.com     # Secret Manager API를 
 printf %s "$WM_SECRET_KEY" | gcloud secrets create wm-secret-key \
   --replication-policy=automatic --data-file=-          # 지금 쓰고 있는 비밀키를 비밀 "wm-secret-key"의 1번 버전으로 넣는다
 
-openssl rand -hex 32 | tr -d '\n' | gcloud secrets create wm-embed-api-key \
+openssl rand -hex 32 | tr -d '\r\n' | gcloud secrets create wm-embed-api-key \
   --replication-policy=automatic --data-file=-          # 삽입용 API 키를 새로 만들어 비밀 "wm-embed-api-key"에 넣는다
 ```
 
@@ -908,7 +918,8 @@ openssl rand -hex 32 | tr -d '\n' | gcloud secrets create wm-embed-api-key \
 gcloud run services describe $SERVICE --region=$REGION --format=yaml | grep -A1 WM_SECRET_KEY   # 지금 환경 변수로 들어 있는 값을 본다
 ```
 
-`printf %s`와 `tr -d '\n'`은 값 끝에 줄바꿈이 붙지 않게 합니다. 줄바꿈이 붙으면 그것까지 키의 일부가 됩니다.
+`printf %s`와 `tr -d '\r\n'`은 값 끝에 줄바꿈이 붙지 않게 합니다. 줄바꿈이 붙으면 그것까지 키의 일부가 됩니다.
+Windows의 `openssl`은 줄 끝에 `\r`(캐리지 리턴)까지 붙여서, `\n`만 지우면 `\r`이 키에 남습니다. 그래서 둘 다 지웁니다.
 
 #### ② 서비스 계정에 비밀을 읽을 권한 주기
 
@@ -1193,7 +1204,7 @@ gcloud storage buckets remove-iam-policy-binding gs://$BUCKET \
 **삽입용 API 키.** 새 버전을 넣고, 그 버전으로 다시 배포합니다.
 
 ```bash
-openssl rand -hex 32 | tr -d '\n' | gcloud secrets versions add wm-embed-api-key --data-file=-   # 새 키를 2번 버전으로 넣는다
+openssl rand -hex 32 | tr -d '\r\n' | gcloud secrets versions add wm-embed-api-key --data-file=-   # 새 키를 2번 버전으로 넣는다
 gcloud run services update $SERVICE --region=$REGION \
   --update-secrets=WM_EMBED_API_KEY=wm-embed-api-key:2                                           # 새 버전을 쓰는 리비전을 띄운다
 gcloud secrets versions disable 1 --secret=wm-embed-api-key                                      # 옛 키를 못 쓰게 한다
@@ -1258,7 +1269,7 @@ gcloud secrets delete wm-embed-api-key                                  # 삽입
 ### 9-13. 알려진 한계
 
 - 분당 호출 제한은 인스턴스마다 따로 세고, 여러 주소에서 나눠 보내는 것은 막지 못합니다. 제대로 막으려면 부하 분산기와 Cloud Armor를 앞에 둬야 하는데, 부하 분산기에 고정 요금이 붙어 실습에는 넣지 않았습니다.
-- 검출(`/v1/detect`)은 키 없이 열려 있습니다. 검출을 많이 불러 보며 워터마크를 지우는 방법을 찾는 공격(4단계 소재)에는 호출 제한만 걸려 있습니다.
+- 검출(`/v1/detect`)은 키 없이 열려 있습니다. 검출을 많이 불러 보며 워터마크를 지우는 방법을 찾는 공격(5단계 소재)에는 호출 제한만 걸려 있습니다.
 - 삽입용 API 키는 하나를 모두가 같이 씁니다. 누가 삽입했는지 구분하지 못하고, 키를 바꾸면 모두 바꿔야 합니다.
 - 작업 ID를 아는 사람은 결과를 볼 수 있습니다. 사용자별 권한 확인은 여전히 없습니다.
 - 워터마크 비밀키를 바꾸면 이전 키로 넣은 워터마크는 검출되지 않습니다. 이전 키로도 함께 검출하는 기능은 없습니다.
@@ -1279,3 +1290,340 @@ gcloud secrets delete wm-embed-api-key                                  # 삽입
   https://cloud.google.com/monitoring/api/ref_v3/rest/v3/projects.alertPolicies
 - `X-Forwarded-For`의 맨 뒤 값에 대한 포럼 글 (공식 문서가 아님)
   https://discuss.google.dev/t/cloud-run-which-client-ip-can-i-safely-use-for-rate-limiting/409611
+
+## 10. 4단계: 사용자 화면
+
+3단계까지는 서비스 주소를 열어 볼 수 있는 것이 개발자용 API 문서(`/docs`, Swagger UI)뿐이었습니다.
+4단계는 서비스의 첫 주소(`/`)에 사용자가 쓰는 화면을 붙입니다. 이미지를 끌어다 놓으면 확인이 진행되고, 결과를 사람이 읽는 말로 보여 줍니다.
+검출 로직과 API는 그대로입니다. 그 위에 화면을 얹었습니다.
+
+| | 넣은 것 | 어디에 |
+|---|---|---|
+| 화면 | 파일 고르기, 확인 중, 결과, 확인하지 못함의 네 모습. 결과 예시와 자주 묻는 질문 | `app/static/index.html`, `app.css` |
+| 화면 | 누르고 끌어다 놓는 일을 받는 코드와, 서버와 주고받는 논리를 나눔 | `app/static/app.js`, `logic.mjs` |
+| 서버 | `/`와 `/static/…`으로 화면을 내주고, `/v1/site-config`로 한도를 알려 줌 | `app/site.py` |
+| 보안 | 화면 응답에 보안 헤더(CSP 등) | `app/site.py`, 10-4 |
+| GCP | 브라우저가 버킷에 직접 올릴 수 있게 하는 버킷 CORS 설정 | `deploy/bucket-cors.json`, 10-6 |
+| 테스트 | 브라우저 없이 화면의 동작을 확인하는 테스트 | `tests/js/`, `tests/test_site.py` |
+
+화면을 만드는 데 따로 설치하거나 빌드하는 것은 없습니다. HTML, CSS, 자바스크립트 파일을 그대로 내줍니다.
+공개된 워터마크 검출 사이트들이 공통으로 쓰는 흐름(안내 → 올리기 → 확인 중 → 결과 → 예시 → 자주 묻는 질문)을 따랐고, 이름과 문구와 모양은 새로 만들었습니다.
+넣지 않은 것은 10-12에 적었습니다.
+
+### 10-1. 화면의 흐름
+
+화면은 네 가지 모습 가운데 하나만 보여 줍니다.
+
+```
+① 파일 고르기 ──(끌어다 놓기, 파일 선택, 붙여 넣기)──▶ ② 확인 중 ──▶ ③ 결과 ──(다른 이미지 확인)──▶ ①
+   │                                                     │
+   │ 형식이나 용량이 맞지 않으면                           ├─(취소)──▶ ①
+   │ 올리지 않고 그 자리에서 안내                          └─(실패)──▶ ④ 확인하지 못함 ──(다시 시도)──▶ ②
+   │
+   └─(예시 보기)──▶ ③ 결과 (예시라고 표시. 서버를 부르지 않는다)
+```
+
+결과 화면에는 위에서부터 이런 것이 나옵니다.
+
+| 부분 | 내용 |
+|---|---|
+| 판정 | "워터마크가 검출되었습니다" 또는 "워터마크를 찾지 못했습니다"와 한두 문장의 설명 |
+| 파일 한 줄 | 미리 보기, 파일 이름, `PNG · 1.2MB · 640 × 480` |
+| 막대 | 서명 48비트 가운데 몇 비트가 맞았는지. 세로선이 검출 기준(41비트)이다 |
+| 자세한 결과 | 일치한 서명 비트, 검출 기준, 우연히 이만큼 맞을 확률, 담긴 숫자(검출됐을 때만), 이미지 크기, 검출 방식, 처리 경로 |
+
+문구에서 조심한 것이 두 가지 있습니다.
+
+- 찾지 못한 결과를 "워터마크가 없습니다"라고 쓰지 않았습니다. 크기를 바꾸거나 자르거나 돌린 이미지는 워터마크가 있어도 읽지 못하기 때문입니다(6장).
+- 서명이 48비트 다 맞지 않았는데 검출로 판정된 경우에는, 담긴 숫자에도 틀린 비트가 있을 수 있다고 덧붙입니다.
+
+### 10-2. 달라진 동작
+
+| 경로 | 달라진 점 |
+|---|---|
+| `GET /` | 새로 생김. 사용자 화면을 돌려준다. 전에는 404였다 |
+| `GET /static/…` | 새로 생김. 화면이 쓰는 파일 다섯 개(합쳐서 약 45KB) |
+| `GET /v1/site-config` | 새로 생김. 화면이 알아야 하는 한도. 읽기 호출 제한(분당 120번)에 함께 센다 |
+| `GET /docs` | 그대로. 화면 위쪽의 "API 문서"가 여기로 간다 |
+| 그 밖의 API | 그대로 |
+
+`/v1/site-config`는 이런 값을 돌려줍니다. 누구나 볼 수 있는 응답이라 키나 버킷 이름은 넣지 않았습니다.
+
+```json
+{"upload_flow": true, "max_upload_bytes": 10485760, "max_pixels": 4194304, "min_side": 128,
+ "content_types": ["image/png", "image/jpeg", "image/webp"], "job_retention_days": 7}
+```
+
+화면은 이 값으로 안내 문구(받는 형식, 최대 용량)를 채우고, 형식이 다르거나 너무 큰 파일은 올리기 전에 걸러 냅니다. 같은 검사는 서버가 다시 합니다.
+이 응답을 받지 못해도 화면은 서버의 기본값과 같은 값으로 동작합니다.
+
+`WM_ROLE=worker`로 띄운 서비스(9-8)에는 화면이 없습니다. 화면은 바깥에서 부르는 역할(`all`, `api`)에만 붙습니다.
+
+화면은 삽입(`/v1/embed`)을 부르지 않습니다. 삽입에는 API 키가 필요한데, 공개된 화면이 삽입을 부르려면 그 키를 화면 파일에 실어야 하기 때문입니다.
+화면 파일과 `/v1/site-config`, `/openapi.json`에 비밀키와 API 키가 들어 있지 않다는 것은 테스트(`tests/test_site.py`)가 확인합니다.
+
+### 10-3. 화면이 검사를 맡기는 두 가지 길
+
+화면은 `/v1/site-config`의 `upload_flow`를 보고 길을 고릅니다.
+
+```
+업로드 흐름이 켜져 있을 때 (WM_UPLOAD_BUCKET이 있을 때. 8장의 흐름을 브라우저가 그대로 밟는다)
+
+브라우저 ──① POST /v1/uploads──────────────▶ API        작업 ID와 올릴 주소를 받는다
+브라우저 ──② PUT (받은 주소, 받은 헤더 그대로)──▶ 버킷       파일은 API를 거치지 않고 버킷으로 간다
+브라우저 ──③ GET /v1/jobs/{id} (되풀이)──────▶ API        done이나 failed가 될 때까지 조회한다
+
+업로드 흐름이 꺼져 있을 때 (로컬에서 uvicorn만 띄웠을 때)
+
+브라우저 ──POST /v1/detect (파일을 실어서)────▶ API        그 자리에서 결과를 받는다
+```
+
+③의 조회는 0.5초 뒤에 시작해 간격을 1.5배씩 늘리고 3초를 넘기지 않습니다. 60초가 지나도 결과가 없으면 그만 기다리고 다시 시도하라고 안내합니다.
+조회가 호출 제한(429)에 걸리면 서버가 알려 준 시간(`Retry-After`)만큼 쉬었다가 이어서 기다립니다.
+
+**버킷에 CORS 설정이 필요한 이유.** 화면은 서비스 주소(`https://…run.app`)에서 왔는데, ②의 요청은 다른 주소(`https://storage.googleapis.com`)로 갑니다.
+브라우저는 이렇게 다른 곳으로 가는 요청을 그냥 보내지 않습니다. 먼저 그 서버에 "이 사이트에서 온 PUT 요청을, 이런 헤더를 붙여 보내도 되느냐"고 묻고(사전 요청, `OPTIONS`), 된다는 답이 와야 진짜 요청을 보냅니다.
+이것이 CORS입니다. `curl`이나 스크립트는 이 확인을 하지 않기 때문에 2단계와 3단계에서는 필요가 없었습니다.
+
+버킷이 그 물음에 답하게 하는 설정이 `deploy/bucket-cors.json`입니다.
+
+```json
+[{"origin": ["https://SERVICE_URL"], "method": ["PUT"],
+  "responseHeader": ["Content-Type", "x-goog-content-length-range"], "maxAgeSeconds": 3600}]
+```
+
+| 항목 | 뜻 |
+|---|---|
+| `origin` | 요청을 보내도 되는 사이트. 브라우저 주소창의 주소와 글자 그대로 같아야 한다(`https://`부터 도메인까지, 끝에 `/` 없이). `SERVICE_URL`은 자리 표시이고 10-6에서 실제 주소로 바꾼다 |
+| `method` | 허용하는 요청 종류. 올리기(`PUT`)만 연다. 화면은 버킷에서 아무것도 읽지 않는다 |
+| `responseHeader` | 사전 요청에서 허용할 헤더. 서버가 "이 헤더를 붙여 올려라"고 알려 주는 두 개다(8-2의 `upload.headers`). 하나라도 빠지면 브라우저가 막는다 |
+| `maxAgeSeconds` | 브라우저가 이 답을 기억해 두는 시간. 그동안은 사전 요청을 다시 하지 않는다 |
+
+CORS는 "어느 사이트의 화면이 이 버킷으로 요청을 보낼 수 있는가"만 정합니다. 버킷의 권한을 여는 것이 아닙니다.
+올리려면 여전히 서명된 주소가 있어야 하고, 크기 제한과 덮어쓰기 차단(8장, 9장)도 그대로입니다.
+`deploy/bucket-cors.json`의 허용 목록이 서버가 알려 주는 헤더와 어긋나지 않는지는 테스트가 확인합니다.
+
+**CORS가 막혔을 때.** 버킷으로 가는 요청이 응답도 받지 못하고 실패하면, 화면은 멈추지 않고 파일을 `/v1/detect`로 직접 보내 검사를 끝냅니다.
+어느 길로 검사했는지는 결과 화면의 "자세한 결과 보기" 맨 아래 "처리 경로"에 나옵니다.
+그래서 CORS 설정을 빠뜨려도 화면은 동작하지만, 그때는 주소만 받고 올리지 않은 작업이 `pending`으로 남고 하루 상한을 한 칸 씁니다. 10-7에서 처리 경로를 꼭 확인합니다.
+
+### 10-4. 화면을 지키는 설정
+
+화면(`/`)과 그 파일(`/static/…`)의 응답에는 보안 헤더가 붙습니다.
+
+| 헤더 | 값 | 뜻 |
+|---|---|---|
+| `Content-Security-Policy` | 아래 표 | 화면이 무엇을 불러오고 어디로 요청을 보낼 수 있는지의 허용 목록(CSP) |
+| `X-Content-Type-Options` | `nosniff` | 브라우저가 파일 형식을 제멋대로 짐작하지 않게 한다 |
+| `Referrer-Policy` | `no-referrer` | 화면에서 다른 곳으로 갈 때 어디서 왔는지 알리지 않는다 |
+| `X-Frame-Options` | `DENY` | 다른 사이트가 이 화면을 자기 페이지 안에 넣지 못한다(옛 브라우저용. 새 브라우저는 CSP의 `frame-ancestors`를 본다) |
+| `Cache-Control` | `no-cache` | 화면 파일을 쓸 때마다 바뀌었는지 서버에 묻는다. 배포하면 바로 새 화면이 보인다 |
+
+CSP는 "기본은 아무것도 안 됨"에서 시작해 필요한 것만 엽니다.
+
+| 지시어 | 값 | 뜻 |
+|---|---|---|
+| `default-src` | `'none'` | 따로 적지 않은 것은 모두 막는다 |
+| `script-src`, `style-src` | `'self'` | 이 서버에서 온 스크립트와 스타일 파일만 쓴다. 페이지 안에 직접 쓴 것(인라인)은 실행되지 않는다 |
+| `img-src` | `'self' blob:` | 이 서버의 이미지와, 고른 파일의 미리 보기(`blob:`은 브라우저 안에서만 통하는 주소) |
+| `connect-src` | `'self'`, 업로드 흐름이 켜져 있으면 `https://storage.googleapis.com`도 | 화면이 요청을 보낼 수 있는 곳. API와 버킷뿐이다 |
+| `base-uri`, `form-action` | `'none'` | 주소 기준을 바꾸거나 폼을 다른 곳으로 보내지 못한다 |
+| `frame-ancestors` | `'none'` | 다른 사이트의 페이지 안에 들어가지 않는다 |
+
+이렇게 해 두면 누군가 페이지에 스크립트를 끼워 넣는 데 성공해도 그 스크립트는 실행되지 않고, 올린 이미지를 다른 서버로 빼돌릴 수도 없습니다.
+이 정책을 지키려고 `index.html`에는 직접 쓴 스크립트, 스타일, `style` 속성, `onclick` 같은 속성, 바깥 주소의 파일이 없습니다(테스트가 확인합니다).
+파일 이름이나 서버의 오류 문구처럼 바깥에서 온 글자는 화면에 글자로만 넣습니다(`textContent`). HTML로 해석되지 않습니다.
+
+API 응답과 `/docs`에는 이 헤더를 붙이지 않았습니다. `/docs`의 Swagger UI는 바깥 CDN의 스크립트를 쓰기 때문에 같은 정책을 걸면 깨집니다.
+
+로컬 에뮬레이터를 쓸 때는 `STORAGE_EMULATOR_HOST`(8-3)의 주소가 `connect-src`에 들어갑니다. 주소가 `http://localhost:4443` 같은 모양이 아니면 서버가 뜨지 않고 이유를 알려 줍니다.
+새로 생긴 환경 변수는 없습니다.
+
+### 10-5. 로컬에서 확인
+
+```bash
+uvicorn app.main:app --port 8080                  # 서버를 띄운다 (3장과 같다)
+bash scripts/smoke_test.sh http://localhost:8080   # 다른 터미널에서. 5번째 줄에서 화면이 나오는지도 본다
+```
+
+브라우저에서 `http://localhost:8080/`을 엽니다. 3장의 `curl` 명령으로 만든 `marked.png`를 끌어다 놓으면 검출됐다고 나오고, `samples/sample.jpg`는 찾지 못했다고 나옵니다.
+이때는 업로드 흐름이 꺼져 있으므로 처리 경로가 "서버로 직접 보내 검사"입니다.
+
+업로드 흐름까지 보려면 8-3대로 에뮬레이터를 띄우고 환경 변수를 넣어 서버를 띄웁니다.
+에뮬레이터를 전부터 띄워 두었다면 `docker compose up -d`를 다시 실행합니다. `docker-compose.yml`에 업로드 헤더를 허용하는 옵션(`-cors-headers`)이 더해져서 저장소 에뮬레이터가 새로 떠야 합니다.
+
+테스트는 이렇게 돌립니다.
+
+```bash
+python -m pytest                          # 화면 테스트까지 함께 돈다. node가 깔려 있으면 자바스크립트 테스트도 돌려 준다
+node --test tests/js/logic.test.mjs       # 자바스크립트 테스트만 따로 돌린다 (node 22에서 확인. 설치할 패키지는 없다)
+```
+
+`node`가 없으면 `pytest`가 자바스크립트 테스트 한 개를 건너뜁니다.
+
+### 10-6. GCP에 적용하기
+
+9장까지 마친 상태에서 시작합니다. 4-1과 8-4 ⓪의 변수가 설정돼 있어야 합니다.
+두 가지를 합니다. 버킷에 CORS 설정을 걸고(①), 새 이미지를 배포합니다(②). 순서는 바뀌어도 됩니다.
+
+#### ⓪ 변수
+
+```bash
+export IMAGE_V4=$REGION-docker.pkg.dev/$PROJECT_ID/$REPO/$SERVICE:v4   # 4단계 이미지의 주소
+export URL=$(gcloud run services describe $SERVICE --region=$REGION \
+  --format='value(status.url)' | tr -d '\r')                            # 서비스 주소. tr은 Windows에서 값 끝에 붙는 \r을 지운다
+echo "[$URL]"                                                           # [https://…run.app] 꼴이어야 한다. 끝에 /나 빈칸이 없어야 한다
+```
+
+#### ① 버킷에 CORS 설정 걸기
+
+```bash
+sed "s|https://SERVICE_URL|$URL|" deploy/bucket-cors.json > bucket-cors.local.json   # 자리 표시를 실제 서비스 주소로 바꾼 사본을 만든다
+cat bucket-cors.local.json                                                           # origin에 서비스 주소가 들어갔는지 본다
+gcloud storage buckets update gs://$BUCKET --cors-file=bucket-cors.local.json        # 버킷에 CORS 설정을 건다
+gcloud storage buckets describe gs://$BUCKET --format=json | grep -i -A12 cors       # 걸린 설정을 본다
+rm bucket-cors.local.json                                                            # 사본을 지운다
+```
+
+`origin`은 브라우저 주소창에 보이는 주소와 글자 그대로 같아야 합니다.
+Cloud Run 서비스는 주소가 두 가지 모양으로 나올 수 있습니다(콘솔의 서비스 화면에 함께 보입니다). 다른 쪽 주소로도 화면을 열 생각이면 `bucket-cors.local.json`의 `origin` 목록에 그 주소도 넣은 다음 겁니다.
+서비스 주소가 바뀌면(서비스를 다시 만들거나 도메인을 붙이면) 이 설정도 다시 걸어야 합니다.
+
+#### ② 새 이미지 배포
+
+```bash
+gcloud builds submit --tag=$IMAGE_V4 .                          # 4단계 코드를 빌드해 v4 태그로 저장한다
+gcloud run deploy $SERVICE --image=$IMAGE_V4 --region=$REGION   # 이미지만 바꾼다
+```
+
+이미지만 지정하면 환경 변수, 비밀, 서비스 계정, 메모리 같은 나머지 설정은 그대로 남습니다. 새로 넣을 환경 변수는 없습니다.
+화면 파일은 `app/static/`에 있고 `Dockerfile`이 `app` 폴더를 통째로 복사하므로 이미지에 함께 들어갑니다.
+
+배포가 끝나면 서비스 주소(`$URL`)가 곧 화면입니다. 서비스가 비공개라면 4-8의 프록시로 엽니다.
+프록시로 열면 주소창의 주소가 `http://localhost:8080`이라 버킷 CORS의 `origin`과 다릅니다. 그때는 화면이 직접 보내는 길로 검사합니다(10-3).
+
+### 10-7. 확인
+
+먼저 명령으로 확인합니다.
+
+```bash
+API_KEY=$API_KEY bash scripts/smoke_test.sh $URL                                     # 5번째 줄에서 "파일 올리기 화면이 나옴"이 찍혀야 한다
+curl -s -o /dev/null -D - $URL/ | grep -i -E "^HTTP|content-security-policy"        # 200이고, 정책의 connect-src에 https://storage.googleapis.com이 있어야 한다
+curl -s $URL/v1/site-config                                                          # "upload_flow":true 여야 한다
+
+curl -s -o /dev/null -D - -X OPTIONS \
+  -H "Origin: $URL" \
+  -H "Access-Control-Request-Method: PUT" \
+  -H "Access-Control-Request-Headers: content-type,x-goog-content-length-range" \
+  "https://storage.googleapis.com/$BUCKET/uploads/cors-check" | grep -i access-control   # 브라우저의 사전 요청을 흉내 낸다
+```
+
+마지막 명령에서 `access-control-allow-origin: <서비스 주소>`가 찍히면 버킷이 화면의 업로드를 받아 줍니다. 아무것도 안 찍히면 ①이 걸리지 않았거나 `origin`이 다릅니다.
+
+그다음 브라우저에서 확인합니다. 화면의 모양과 실제 브라우저에서의 동작은 이 문서를 쓰면서 확인하지 못한 부분이라(10-11), 여기서 처음 보게 됩니다.
+
+1. `$URL`을 연다. API 문서가 아니라 올리기 화면이 나온다.
+2. 워터마크를 넣은 이미지(`smoke_test.sh`가 저장했다고 알려 주는 `marked.png`)를 끌어다 놓는다. "검출되었습니다"와 담긴 숫자 1234가 나온다.
+3. "자세한 결과 보기"를 열어 처리 경로가 "저장소에 올린 뒤 따로 검사 (업로드 흐름)"인지 본다. "서버로 직접 보내 검사"라면 아래 표의 첫 줄을 본다.
+4. `samples/sample.jpg`를 올린다. "찾지 못했습니다"가 나온다.
+5. 이미지가 아닌 파일을 끌어다 놓는다. 올리지 않고 그 자리에서 형식을 안내한다.
+6. "검출된 예시 보기"와 "찾지 못한 예시 보기"를 눌러 본다. 예시라는 표시가 나온다.
+7. 개발자 도구(F12)의 콘솔에 빨간 줄(CSP 위반, CORS 오류)이 없는지 본다.
+8. 창을 좁혀 보고, 시스템을 다크 모드로 바꿔 본다. Tab 키만으로 파일 선택부터 결과까지 갈 수 있는지도 본다.
+
+막히면 이렇게 좁혀 갑니다.
+
+| 증상 | 볼 곳 |
+|---|---|
+| 처리 경로가 "서버로 직접 보내 검사" | 콘솔에 CORS 오류가 있으면 ①. `origin`이 주소창의 주소와 글자 그대로 같은지 본다. `/v1/site-config`의 `upload_flow`가 `false`면 `WM_UPLOAD_BUCKET`이 빠졌다(8-4 ⑤) |
+| `/`가 404 | 옛 이미지가 떠 있다. `gcloud run services describe $SERVICE --region=$REGION --format='value(spec.template.spec.containers[0].image)'`로 이미지가 v4인지 본다. 9-8로 나눈 워커 서비스라면 화면이 없는 것이 정상이다 |
+| 꾸밈 없이 글자만 나옴 | `$URL/static/app.css`가 200인지, 콘솔에 CSP 위반이 있는지 |
+| 버튼을 눌러도 반응이 없음 | `$URL/static/app.js`와 `logic.mjs`가 200이고 `content-type`이 `text/javascript`인지, 콘솔의 오류 |
+| "요청이 너무 많습니다" | 호출 제한(9-2). 조금 뒤 다시 시도한다 |
+| "예상보다 오래 걸리고 있습니다" | 작업이 `pending`에 머문 것이다. 8-5와 9-6의 표에서 `pending` 줄을 본다 |
+| "업로드 주소가 만료됐습니다" | 주소를 받고 10분(`WM_SIGNED_URL_TTL_SECONDS`) 넘게 지난 뒤 올린 경우다. 다시 시도하면 된다. 바로 올렸는데도 나오면 8-5의 `SignatureDoesNotMatch` 줄을 본다 |
+
+### 10-8. 화면을 고치려면
+
+| 파일 | 맡은 일 |
+|---|---|
+| `index.html` | 화면의 뼈대와 고정 문구(안내, 자주 묻는 질문) |
+| `app.css` | 모양. 색은 맨 위의 변수에 모여 있고, 다크 모드용 값이 바로 아래에 있다 |
+| `app.js` | 누르고 끌어다 놓는 일을 받아 화면을 바꾼다 |
+| `logic.mjs` | 서버와 주고받는 순서, 오류 문구, 결과를 말로 바꾸는 일. 화면 요소를 만지지 않아서 `node`로 테스트할 수 있다 |
+
+고칠 때 지킬 것이 세 가지 있습니다.
+
+- 페이지 안에 스크립트나 스타일을 직접 쓰지 않습니다. CSP가 막습니다. 파일로 따로 둡니다.
+- 바깥 주소의 글꼴, 이미지, 스크립트를 가져오지 않습니다. 필요하면 `app/static/`에 넣고 `connect-src`처럼 정책을 함께 고칩니다.
+- 바깥에서 온 글자(파일 이름, 서버 응답)는 `textContent`로만 넣습니다.
+
+고친 뒤에는 `python -m pytest`를 돌리고, 10-6 ②처럼 이미지를 다시 빌드해 배포합니다. 화면만 고쳤다면 버킷 설정은 건드릴 필요가 없습니다.
+
+### 10-9. 비용이 생기는 지점
+
+| 무엇이 | 어떻게 |
+|---|---|
+| 화면 파일 | Cloud Run 요청으로 나간다. 처음 열 때 파일 다섯 개(약 45KB), 다시 열 때는 "바뀌었는지" 묻는 작은 요청 다섯 번 |
+| 결과 조회 | 검사 한 번에 조회가 여러 번 간다(보통 몇 번, 길면 60초 동안 스무 번 남짓). 조회마다 Cloud Run 요청 1번, Firestore 읽기 1번 |
+| 버킷 CORS | 설정 자체에는 요금이 없다. 사전 요청(`OPTIONS`)이 요금에서 어떤 작업으로 세어지는지는 확인하지 못했다. 가격 페이지를 본다 |
+
+화면이 생기면 `curl`을 쓸 때보다 쓰기 쉬워져 사용량이 늘 수 있습니다. 요금의 상한을 정하는 것은 3단계와 같습니다(9-10). `--max-instances=2`, 업로드 주소의 하루 상한, 예산 알림입니다.
+
+### 10-10. 정리
+
+4단계에서 바꾼 것만 되돌리는 명령입니다.
+
+```bash
+gcloud storage buckets update gs://$BUCKET --clear-cors                    # 버킷의 CORS 설정을 지운다
+gcloud run revisions list --service=$SERVICE --region=$REGION              # 리비전 목록에서 3단계 리비전의 이름을 본다
+gcloud run services update-traffic $SERVICE --region=$REGION \
+  --to-revisions=<3단계 리비전 이름>=100                                    # 요청을 3단계 리비전으로 되돌린다 (화면이 사라지고 /는 다시 404)
+```
+
+다시 4단계로 돌아오려면 `gcloud run services update-traffic $SERVICE --region=$REGION --to-latest`를 실행합니다.
+
+### 10-11. 확인한 것과 못 한 것
+
+2026년 12월 17일, 리눅스 컨테이너(파이썬 3.13, node 22)에서 확인했습니다.
+
+**직접 돌려 확인한 것**
+
+- 자동 테스트 211개. 에뮬레이터 없이 돌려 198개 통과에 13개 건너뜀입니다. 3단계까지의 186개는 그대로이고(경로 목록을 보는 두 개에 `/v1/site-config`를 더했습니다), 새로 쓴 것이 `tests/test_site.py`의 25개입니다.
+- 화면 동작 테스트 21개(`tests/js/`). 가짜 서버와 가짜 시계를 끼워, 업로드 흐름의 순서와 헤더, 조회 간격과 60초 포기, 호출 제한에 걸렸을 때, 버킷이 거절했을 때(크기 초과, 만료), 버킷이 막혀 직접 보내는 길로 바뀔 때, 취소, 서버 오류 문구, 결과를 말로 바꾸는 부분을 확인했습니다.
+- 화면의 논리를 실제로 띄운 서버에 붙여 보기. 브라우저 대신 `node`가 `logic.mjs`를 그대로 실행해 로컬 서버에 요청을 보냈습니다. 워터마크를 넣은 이미지는 "검출되었습니다"(48/48, 담긴 숫자 1234), 원본은 "찾지 못했습니다"(18/48), 이미지가 아닌 파일은 서버의 안내 문구가 나왔습니다. 업로드 흐름이 꺼진 상태(직접 보내는 길)에서만 했습니다.
+- 버튼과 끌어다 놓기가 화면 전환으로 이어지는지. 가상 브라우저(jsdom)에 `index.html`과 `app.js`를 그대로 올리고 로컬 서버에 붙여, 파일 선택, 끌어다 놓기, 취소, 다시 시도, 예시 보기, 형식이 다른 파일의 안내, 결과 화면의 문구와 막대 값, 초점 이동을 확인했습니다. jsdom은 화면을 그리지 않으므로 모양은 확인하지 못합니다. 한 번 돌려 본 것이고 저장소의 테스트에는 넣지 않았습니다(패키지 설치가 필요해서).
+- 서버가 화면과 파일을 내주는 것. `/`가 HTML로, 스크립트가 `text/javascript`로 나가고 보안 헤더가 붙는 것을 `curl`로 봤습니다. `smoke_test.sh`도 통과했습니다.
+- 화면이 부르는 경로가 실제로 있는 경로인지, 화면 파일에 비밀이 없는지, 페이지에 정책이 막을 것이 없는지, 버킷 CORS 파일이 서버가 알려 주는 헤더를 다 허용하는지: 자동 테스트로 확인.
+
+**못 한 것**
+
+- **실제 브라우저에서 화면을 열어 보지 못했습니다.** 작업 환경에 브라우저가 없었습니다. 그래서 화면의 모양(배치, 색, 다크 모드, 좁은 화면), 끌어다 놓기와 붙여 넣기, 미리 보기, Tab 키 이동과 화면 낭독기, 브라우저가 CSP를 실제로 적용했을 때 막히는 것이 없는지는 눈으로 확인하지 못했습니다. 10-7의 브라우저 확인 목록이 이 부분을 처음 확인하는 자리입니다.
+- 버킷 CORS. 실제 버킷에 걸어 브라우저의 PUT이 통과하는지 확인하지 못했습니다. 설정 파일의 형식, "PUT은 항상 사전 요청을 한다"는 것, `responseHeader`의 뜻은 문서(10-13)와 대조했고, `--cors-file`과 `--clear-cors` 옵션은 gcloud 570.0.0의 도움말과 대조했습니다. 10-7의 `OPTIONS` 명령의 결과도 실제로 보지 못했습니다.
+- 에뮬레이터. 이번에는 띄우지 않아서 13개가 건너뛰어졌고, 업로드 흐름을 화면 논리로 끝까지 돌려 보지 못했습니다. `docker-compose.yml`에 더한 `-cors-headers` 옵션은 fake-gcs-server의 소스(10-13)에서 이름과 뜻만 확인했습니다.
+- 실제 GCP. 10-6의 명령은 실행해 보지 못했습니다.
+- 컨테이너 이미지. 이번에는 빌드하지 않았습니다. `Dockerfile`이 `app` 폴더를 통째로 복사하고 `.dockerignore`가 화면 파일을 빼지 않는다는 것만 테스트로 확인했습니다.
+- 접근성 자동 검사 도구로 점검하지 못했습니다.
+
+### 10-12. 알려진 한계
+
+- 이미지만 확인합니다. 텍스트 워터마크는 검출 API 자체가 없습니다.
+- 화면에서는 워터마크를 넣을 수 없습니다(10-2). 넣어 보려면 API 키로 `/v1/embed`를 부릅니다.
+- 화면의 문구는 한국어뿐입니다.
+- 화면이 올리기 전에 걸러 내는 것은 형식과 용량뿐입니다. 가로세로가 너무 크거나 작은 이미지는 서버가 거절합니다. 업로드 흐름에서는 버킷에 올라간 뒤에야 `failed`로 알게 됩니다.
+- CORS가 막혀 직접 보내는 길로 바뀌면, 주소만 받고 올리지 않은 작업이 `pending`으로 남고 하루 상한을 한 칸 씁니다(10-3).
+- 화면은 60초가 지나면 그만 기다립니다. 그 뒤에 검출이 끝나 결과가 기록돼도 화면은 다시 보지 않습니다. "다시 시도"는 파일을 새로 올립니다.
+- 결과 조회가 읽기 호출 제한(주소별 분당 120번)에 들어갑니다. 한 주소(같은 공유기) 뒤에서 여러 사람이 동시에 쓰면 조회가 잠깐씩 쉬어 갈 수 있습니다.
+- "하루쯤 뒤에 지워진다", "기록은 7일 뒤에 지워진다"는 화면의 안내는 8-4의 버킷 자동 삭제 규칙과 Firestore TTL이 걸려 있다는 전제입니다. 앱이 그 설정을 직접 확인하지는 않습니다.
+- 보안 헤더는 화면에만 붙습니다. `/docs`에는 없습니다(10-4).
+- 화면 파일은 쓸 때마다 서버에 "바뀌었는지" 묻습니다. 방문이 많아지면 파일 이름에 버전을 넣고 오래 기억하게 하는 편이 낫습니다.
+- 서비스 주소가 바뀌면 버킷 CORS의 `origin`을 다시 걸어야 합니다.
+
+### 10-13. 참고
+
+- Cloud Storage의 CORS. 사전 요청이 어떻게 처리되는지와 설정 항목의 뜻
+  https://docs.cloud.google.com/storage/docs/cross-origin
+- 버킷에 CORS 설정을 거는 방법과 예시
+  https://docs.cloud.google.com/storage/docs/cors-configurations
+- 로컬 저장소 에뮬레이터(fake-gcs-server). `-cors-headers` 옵션은 소스의 `internal/config/config.go`에 있다
+  https://github.com/fsouza/fake-gcs-server
