@@ -55,10 +55,13 @@ def decode_image(data: bytes, settings: Settings) -> np.ndarray:
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
 
-def detection_payload(result: DetectionResult, pixels: np.ndarray) -> dict:
-    """검출 결과를 JSON으로 내보낼 dict로 만든다."""
+def detection_payload(result: DetectionResult, pixels: np.ndarray, c2pa: dict | None = None) -> dict:
+    """검출 결과를 JSON으로 내보낼 dict로 만든다.
+
+    `c2pa`는 5단계의 C2PA 검증 결과다(app/c2pa_check.py). 검증이 꺼져 있으면 None이고, 그때는 자리를 만들지 않는다.
+    """
     height, width = pixels.shape[:2]
-    return {
+    payload = {
         "detected": result.detected,
         "message": result.message,
         "matched_bits": result.matched_bits,
@@ -69,3 +72,6 @@ def detection_payload(result: DetectionResult, pixels: np.ndarray) -> dict:
         "method": METHOD,
         "image": {"width": width, "height": height},
     }
+    if c2pa is not None:
+        payload["c2pa"] = c2pa
+    return payload

@@ -12,6 +12,7 @@ import {
   DEFAULT_CONFIG,
   EXAMPLES,
   checkImage,
+  describeC2pa,
   describeResult,
   fileProblem,
   formatBytes,
@@ -25,8 +26,8 @@ const VIEWS = ['pick', 'checking', 'result', 'error'];
 const STAGE_TEXT = {
   'request-url': '올릴 주소를 받는 중입니다',
   upload: '이미지를 올리는 중입니다',
-  wait: '워터마크를 읽는 중입니다',
-  direct: '이미지를 보내 워터마크를 읽는 중입니다',
+  wait: '워터마크와 자격 증명을 확인하는 중입니다',
+  direct: '이미지를 보내 워터마크와 자격 증명을 확인하는 중입니다',
 };
 
 let config = DEFAULT_CONFIG;
@@ -167,9 +168,32 @@ function showResult(result, route, file) {
   $('meter-caption').textContent =
     `세로선이 검출 기준(${view.required}비트)입니다. 워터마크가 없는 이미지는 보통 절반(${view.total / 2}비트) 안팎이 맞습니다.`;
 
-  const rows = $('result-rows');
-  rows.replaceChildren();
-  for (const row of view.rows) {
+  fillRows($('result-rows'), view.rows);
+  showC2pa(result.c2pa);
+
+  show('result');
+  $('result-title').focus();
+}
+
+/** 워터마크 결과 아래에 C2PA 검증 결과를 그린다. 결과에 그 정보가 없으면 칸을 통째로 숨긴다. */
+function showC2pa(c2pa) {
+  const view = describeC2pa(c2pa);
+  $('c2pa').hidden = view === null;
+  if (view === null) return;
+
+  $('c2pa').dataset.tone = view.tone;
+  $('c2pa-label').textContent = view.label;
+  $('c2pa-title').textContent = view.title;
+  $('c2pa-summary').textContent = view.summary;
+  $('c2pa-details').open = false;
+  $('c2pa-details').hidden = view.rows.length === 0;
+  fillRows($('c2pa-rows'), view.rows);
+}
+
+/** "자세히 보기"의 줄을 채운다. 값은 파일이나 서버에서 온 글자일 수 있으므로 textContent로만 넣는다. */
+function fillRows(list, rows) {
+  list.replaceChildren();
+  for (const row of rows) {
     const term = document.createElement('dt');
     term.textContent = row.label;
     const value = document.createElement('dd');
@@ -179,11 +203,8 @@ function showResult(result, route, file) {
       hint.textContent = row.hint;
       value.append(hint);
     }
-    rows.append(term, value);
+    list.append(term, value);
   }
-
-  show('result');
-  $('result-title').focus();
 }
 
 function showError(error) {

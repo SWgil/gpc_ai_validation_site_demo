@@ -2,6 +2,7 @@
 //
 //   checkImage()      서버와 주고받으며 검사를 끝까지 진행한다
 //   describeResult()  서버가 준 숫자를 사람이 읽는 말로 바꾼다
+//   describeC2pa()    서버가 준 C2PA 검증 결과를 사람이 읽는 말로 바꾼다
 //   fileProblem()     올리기 전에 걸러 낼 수 있는 문제를 찾는다
 //
 // fetch와 시계를 바깥에서 받기 때문에 브라우저 없이 node에서 테스트할 수 있다(tests/js/).
@@ -227,6 +228,182 @@ export function describeResult(result, route) {
   };
 }
 
+// --- C2PA 검증 결과를 사람이 읽는 말로 ---------------------------------------------
+
+const C2PA_LISTS = {
+  c2pa: 'C2PA 공식 신뢰 목록',
+  interim: '임시 신뢰 목록 (공식 목록 이전에 쓰이던 목록. 2026년 1월에 동결됨)',
+};
+
+/** 출처 유형(IPTC Digital Source Type)의 뜻. 표에 없는 값은 적힌 그대로 보여 준다. */
+const C2PA_SOURCE_TYPES = {
+  trainedAlgorithmicMedia: 'AI가 생성',
+  compositeWithTrainedAlgorithmicMedia: 'AI가 생성한 요소가 섞임',
+  algorithmicMedia: '알고리즘으로 생성 (학습한 모델이 아님)',
+  digitalCapture: '카메라로 촬영',
+  computationalCapture: '카메라로 촬영한 뒤 기기가 계산으로 합성',
+  compositeCapture: '촬영한 것 여러 장을 합성',
+  compositeSynthetic: '합성 요소가 섞임',
+  digitalCreation: '사람이 디지털 도구로 제작',
+  humanEdits: '사람이 편집',
+  minorHumanEdits: '사람이 조금 손봄',
+  screenCapture: '화면 캡처',
+  negativeFilm: '필름을 스캔',
+  positiveFilm: '필름을 스캔',
+  print: '인쇄물을 스캔',
+};
+
+/** 작업 기록에 자주 나오는 값의 뜻. */
+const C2PA_ACTIONS = {
+  'c2pa.created': '새로 만듦',
+  'c2pa.opened': '기존 파일을 엶',
+  'c2pa.edited': '편집',
+  'c2pa.converted': '형식 변환',
+  'c2pa.cropped': '자르기',
+  'c2pa.resized': '크기 변경',
+  'c2pa.color_adjustments': '색 보정',
+  'c2pa.filtered': '필터 적용',
+  'c2pa.drawing': '그리기',
+  'c2pa.placed': '다른 이미지를 넣음',
+  'c2pa.published': '게시',
+  'c2pa.transcoded': '다시 인코딩',
+  'c2pa.watermarked': '워터마크 삽입',
+};
+
+/** 검증 실패 코드의 뜻. 표에 없는 코드는 코드와 라이브러리의 설명을 그대로 보여 준다. */
+const C2PA_ISSUES = {
+  'assertion.dataHash.mismatch': '서명한 뒤에 이미지 내용이 바뀌었습니다.',
+  'assertion.hashedURI.mismatch': '서명한 뒤에 기록의 일부가 바뀌었습니다.',
+  'assertion.missing': '서명에 적힌 기록 가운데 빠진 것이 있습니다.',
+  'claimSignature.mismatch': '서명이 기록과 맞지 않습니다.',
+  'claimSignature.missing': '서명이 없습니다.',
+  'signingCredential.expired': '서명에 쓴 인증서가 서명한 시점에 유효 기간 밖이었습니다.',
+  'signingCredential.invalid': '서명에 쓴 인증서가 C2PA 서명에 쓸 수 있는 조건을 갖추지 못했습니다.',
+  'signingCredential.revoked': '서명에 쓴 인증서가 폐기됐습니다.',
+  'timeStamp.mismatch': '서명 시각을 증명하는 타임스탬프가 서명과 맞지 않습니다.',
+  'timeStamp.outsideValidity': '타임스탬프의 시각이 인증서의 유효 기간 밖입니다.',
+  'algorithm.unsupported': '검증기가 지원하지 않는 방식으로 서명됐습니다.',
+  'manifest.unreadable': '자격 증명이 깨져 있어 읽을 수 없습니다.',
+};
+
+/**
+ * 서버의 C2PA 검증 결과(검출 결과의 c2pa)를 화면에 그릴 내용으로 바꾼다.
+ * 결과에 c2pa가 없으면(검증이 꺼진 서버, 또는 이 기능이 생기기 전에 저장된 결과) null을 돌려준다.
+ *
+ * 여기 나오는 이름과 도구는 파일을 만든 쪽이 적어 넣은 글자다. 화면에는 textContent로만 넣는다.
+ */
+export function describeC2pa(c2pa) {
+  if (!c2pa || typeof c2pa.status !== 'string') return null;
+  const method = c2pa.method ? [{ label: '검증 방식', value: c2pa.method }] : [];
+
+  if (c2pa.status === 'none') {
+    return {
+      tone: 'none',
+      label: '정보 없음',
+      title: 'C2PA 정보가 없습니다',
+      summary:
+        '이 파일에는 콘텐츠 자격 증명이 붙어 있지 않습니다. 처음부터 없었을 수도 있고, 메신저나 SNS를 거치거나 다시 저장하면서 지워졌을 수도 있습니다. '
+        + '정보가 없다는 것만으로 AI가 만들지 않았다고 볼 수는 없습니다.',
+      rows: method,
+    };
+  }
+  if (!['trusted', 'valid', 'invalid'].includes(c2pa.status)) {
+    const remote = c2pa.reason === 'remote_manifest';
+    return {
+      tone: 'unavailable',
+      label: '확인 못 함',
+      title: remote ? 'C2PA 정보가 파일 밖에 있습니다' : 'C2PA 정보를 확인하지 못했습니다',
+      summary: remote
+        ? '이 파일에는 자격 증명이 다른 주소에 있다고만 적혀 있습니다. 이 서비스는 안전을 위해 파일이 가리키는 주소로 받으러 가지 않으므로 확인하지 못했습니다.'
+        : '자격 증명을 읽는 중에 문제가 생겼습니다. 워터마크 결과에는 영향이 없습니다.',
+      rows: method,
+    };
+  }
+
+  const signer = c2pa.signer ?? {};
+  const who = signer.issuer || signer.common_name || '이름이 적히지 않은 서명자';
+  const sources = (c2pa.digital_source_types ?? []).map((kind) => C2PA_SOURCE_TYPES[kind] ?? kind);
+  const issues = (c2pa.issues ?? []).map(
+    (issue) => C2PA_ISSUES[issue.code] ?? [issue.code, issue.explanation].filter(Boolean).join(': '),
+  );
+
+  const rows = [];
+  if (issues.length > 0) rows.push({ label: '검증에서 걸린 것', value: issues.join(' ') });
+  if (!c2pa.signer) {
+    // 기록이 깨져서 서명자조차 읽지 못한 경우다. 걸린 것과 검증 방식만 보여 준다.
+    return {
+      tone: 'invalid',
+      label: '검증 실패',
+      title: 'C2PA 검증에 실패했습니다',
+      summary: `${issues[0] ?? '자격 증명이 올바르지 않습니다.'} 이 파일에 적힌 출처 정보는 믿을 수 없습니다.`,
+      rows: [...rows, ...method],
+    };
+  }
+  rows.push({
+    label: '서명자',
+    value: [signer.issuer, signer.common_name].filter(Boolean).join(' · ') || '적혀 있지 않음',
+    hint: '서명에 쓴 인증서에 적힌 이름입니다.',
+  });
+  if (c2pa.status === 'trusted') {
+    rows.push({ label: '신뢰 목록', value: C2PA_LISTS[c2pa.trust_list] ?? '신뢰 목록에 있음' });
+  } else if (c2pa.status === 'valid') {
+    rows.push({ label: '신뢰 목록', value: '목록에 없음', hint: 'C2PA 공식 목록과 임시 목록 어디에도 이 서명자의 발급자가 없습니다.' });
+  }
+  rows.push({
+    label: '서명 시각',
+    value: signer.signed_at ? formatTime(signer.signed_at) : '타임스탬프 없음',
+    hint: signer.signed_at ? '타임스탬프 기관이 증명한 시각입니다.' : '서명 시각을 증명하는 타임스탬프가 함께 들어 있지 않습니다.',
+  });
+  if (c2pa.claim_generator) rows.push({ label: '기록을 만든 도구', value: c2pa.claim_generator });
+  if (sources.length > 0) rows.push({ label: '출처 유형', value: sources.join(', ') });
+  if ((c2pa.actions ?? []).length > 0) {
+    rows.push({ label: '작업 기록', value: c2pa.actions.map((action) => C2PA_ACTIONS[action] ?? action).join(', ') });
+  }
+  if (c2pa.ingredient_count > 0) {
+    rows.push({ label: '재료로 쓴 파일', value: `${c2pa.ingredient_count}개`, hint: '이 이미지를 만들 때 가져다 쓴 다른 파일의 수입니다.' });
+  }
+  if (signer.algorithm) rows.push({ label: '서명 방식', value: signer.algorithm });
+  rows.push(...method);
+
+  const claims = c2pa.ai_generated ? ' 기록에는 AI가 만든 이미지라고 적혀 있습니다.' : '';
+  if (c2pa.status === 'trusted') {
+    return {
+      tone: 'trusted',
+      label: '확인됨',
+      title: 'C2PA 서명이 확인되었습니다',
+      summary:
+        `${who}의 인증서로 서명됐고, 서명한 뒤에 이미지가 바뀌지 않았습니다. 이 서명자는 신뢰 목록에 있습니다.${claims} `
+        + '기록의 내용은 서명자가 적은 것이고, 이 서비스가 사실인지 확인한 것은 아닙니다.',
+      rows,
+    };
+  }
+  if (c2pa.status === 'valid') {
+    return {
+      tone: 'valid',
+      label: '서명자 미확인',
+      title: '서명은 맞지만 서명자를 확인할 수 없습니다',
+      summary:
+        `서명과 이미지는 서로 맞습니다. 다만 서명에 쓴 인증서(${who})가 신뢰 목록에 없습니다. `
+        + `인증서는 누구나 만들어 서명할 수 있으므로, 적힌 내용을 누가 보증하는지 알 수 없습니다.${claims}`,
+      rows,
+    };
+  }
+  return {
+    tone: 'invalid',
+    label: '검증 실패',
+    title: 'C2PA 검증에 실패했습니다',
+    summary: `${issues[0] ?? '자격 증명이 올바르지 않습니다.'} 이 파일에 적힌 출처 정보는 믿을 수 없습니다.`,
+    rows,
+  };
+}
+
+/** ISO 형식의 시각을 "2026-12-17 07:30 (UTC)"로 적는다. 읽을 수 없으면 받은 그대로 돌려준다. */
+export function formatTime(iso) {
+  const time = new Date(iso);
+  if (Number.isNaN(time.getTime())) return String(iso);
+  return `${time.toISOString().slice(0, 16).replace('T', ' ')} (UTC)`;
+}
+
 /** 공정한 동전을 n번 던져 앞면이 k번 이상 나올 확률. 서버의 binomial_tail(app/watermark.py)과 같은 계산이다. */
 export function binomialTail(k, n) {
   let ways = 0;
@@ -275,6 +452,7 @@ export function typeLabel(mime) {
 // --- 예시 결과 -----------------------------------------------------------------
 
 const METHOD = 'blind-watermark 0.4.4 (DWT-DCT-SVD)';
+const C2PA_METHOD = 'c2pa-python 0.39.1';
 
 /** "결과 화면 미리 보기"에 쓰는 꾸민 결과. 서버를 부르지 않는다. 모양은 실제 결과와 같다. */
 export const EXAMPLES = Object.freeze({
@@ -283,6 +461,7 @@ export const EXAMPLES = Object.freeze({
     result: {
       detected: true, message: 1234, matched_bits: 48, total_bits: 48, bit_accuracy: 1,
       p_value: binomialTail(48, 48), threshold: 1e-6, method: METHOD, image: { width: 1024, height: 768 },
+      c2pa: { status: 'none', method: C2PA_METHOD },
     },
   },
   none: {
@@ -290,6 +469,14 @@ export const EXAMPLES = Object.freeze({
     result: {
       detected: false, message: null, matched_bits: 26, total_bits: 48, bit_accuracy: 0.5417,
       p_value: binomialTail(26, 48), threshold: 1e-6, method: METHOD, image: { width: 1280, height: 853 },
+      // 워터마크는 없지만 C2PA 기록은 붙어 있는 경우. 서명자와 도구 이름은 지어낸 것이다.
+      c2pa: {
+        status: 'trusted', trust_list: 'c2pa',
+        signer: { issuer: '예시 이미지 회사', common_name: '예시 생성 도구 서명 인증서', algorithm: 'Es256', signed_at: '2026-12-01T03:20:00+00:00' },
+        claim_generator: '예시 생성 도구 1.0', title: null,
+        actions: ['c2pa.created'], digital_source_types: ['trainedAlgorithmicMedia'], ai_generated: true,
+        ingredient_count: 0, manifest_count: 1, issues: [], method: C2PA_METHOD,
+      },
     },
   },
 });
