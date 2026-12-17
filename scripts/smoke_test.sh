@@ -32,7 +32,12 @@ echo "4) 원본 이미지 검출 (detected: false 가 나와야 함)"
 CLEAN=$(curl -fsS "${AUTH[@]}" -F "image=@${SAMPLE}" "${BASE_URL}/v1/detect")
 echo "   ${CLEAN}"
 
-if [[ "${MARKED}" == *'"detected":true'* && "${MARKED}" == *'"message":1234'* && "${CLEAN}" == *'"detected":false'* ]]; then
+echo "5) 사용자 화면 (4단계부터: 첫 주소가 API 문서가 아니라 파일을 올리는 화면이어야 함)"
+PAGE=$(curl -fsS "${AUTH[@]}" "${BASE_URL}/")
+if [[ "${PAGE}" == *'type="file"'* ]]; then echo "   파일 올리기 화면이 나옴"; else echo "   화면이 아님"; fi
+
+if [[ "${MARKED}" == *'"detected":true'* && "${MARKED}" == *'"message":1234'* && "${CLEAN}" == *'"detected":false'* \
+      && "${PAGE}" == *'type="file"'* ]]; then
   echo "통과"
 else
   echo "실패: 위 결과를 확인하세요" >&2

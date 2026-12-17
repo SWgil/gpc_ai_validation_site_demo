@@ -31,6 +31,9 @@ services:
       - -event.pubsub-topic=wm-uploads
       - -event.object-prefix=uploads/
       - -event.list=finalize
+      # 4단계: 브라우저(화면)가 업로드 요청에 붙이는 이 헤더를 받아 주게 한다. 기본 허용 목록에는 Content-Type만 있다.
+      # 실제 버킷에서는 deploy/bucket-cors.json이 같은 일을 한다. (README 10-3)
+      - -cors-headers=x-goog-content-length-range
     environment:
       PUBSUB_EMULATOR_HOST: pubsub:8086
     ports: ["4443:4443"]

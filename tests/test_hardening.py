@@ -307,14 +307,17 @@ def test_default_role_serves_everything():
     client, _, _ = make()
 
     assert paths(client) == {
-        "/health", "/v1/embed", "/v1/detect", "/v1/uploads", "/v1/jobs/{job_id}", "/internal/pubsub/push"
+        "/health", "/v1/embed", "/v1/detect", "/v1/uploads", "/v1/jobs/{job_id}", "/internal/pubsub/push",
+        "/v1/site-config",  # 4단계: 화면이 읽는 한도
     }
 
 
 def test_api_role_does_not_expose_the_push_endpoint(photo_png):
     client, _, _ = make(role="api")
 
-    assert paths(client) == {"/health", "/v1/embed", "/v1/detect", "/v1/uploads", "/v1/jobs/{job_id}"}
+    assert paths(client) == {
+        "/health", "/v1/embed", "/v1/detect", "/v1/uploads", "/v1/jobs/{job_id}", "/v1/site-config"
+    }
     assert client.post("/internal/pubsub/push", json=gcs_notification("uploads/" + "0" * 32)).status_code == 404
 
 

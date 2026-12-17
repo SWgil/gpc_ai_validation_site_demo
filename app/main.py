@@ -1,5 +1,6 @@
 """워터마크 삽입·검출 HTTP API.
 
+    GET  /           사용자 화면 (4단계, app/site.py)
     GET  /health     살아 있는지 확인 (Cloud Run은 z로 끝나는 경로 일부를 예약해 두어서 /healthz는 피한다)
     POST /v1/embed   이미지에 워터마크를 넣어 PNG로 돌려준다
     POST /v1/detect  이미지에 우리 워터마크가 있는지 판정한다
@@ -7,6 +8,7 @@
 
 2단계의 업로드 흐름(/v1/uploads, /v1/jobs, /internal/pubsub/push)은 app/upload_flow.py에 있다.
 3단계에서 붙은 것: 삽입에 API 키(app/security.py), 호출 제한(app/limits.py), 구조화 로그(app/logs.py).
+4단계에서 붙은 것: 첫 화면과 그 파일, 화면용 설정(/v1/site-config). 모두 app/site.py에 있다.
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ from .jobs import JobStore
 from .limits import DailyQuota, RateLimiter, client_ip
 from .logs import TraceMiddleware, configure_logging, log_event
 from .security import PushVerifier, api_key_matches
+from .site import add_site
 from .storage import UploadStorage
 from .upload_flow import build_router
 from .watermark import MAX_MESSAGE, ImageTooSmallError, WatermarkEngine
@@ -52,7 +55,7 @@ def create_app(
     if not settings.embed_api_key and not settings.on_cloud_run:
         logger.warning("WM_EMBED_API_KEY가 없어 /v1/embed를 누구나 부를 수 있습니다. 로컬 개발에서만 이렇게 두세요.")
 
-    app = FastAPI(title="워터마크 검출 실습 API", version="0.3.0")
+    app = FastAPI(title="워터마크 검출 실습 API", version="0.4.0")
     app.add_middleware(TraceMiddleware, project_id=settings.project_id)
 
     limit_writes = _rate_limit(RateLimiter(settings.rate_limit_per_minute), settings, "write")
@@ -116,6 +119,9 @@ def create_app(
             limit_reads=limit_reads,
         )
     )
+    if settings.serves_api:
+        # 화면은 마지막에 붙인다. "/static" 아래를 통째로 맡는 mount가 앞의 경로들을 가리지 않게 하기 위해서다.
+        add_site(app, settings, limit_reads=limit_reads)
     return app
 
 

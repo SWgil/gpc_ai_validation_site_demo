@@ -1,0 +1,667 @@
+/* 사용자 화면의 모양. 바깥에서 가져오는 글꼴이나 이미지는 없다. */
+
+:root {
+  color-scheme: light dark;
+
+  --paper: #f7f4ee;
+  --surface: #ffffff;
+  --surface-soft: #f1ede4;
+  --ink: #1d2433;
+  --ink-soft: #586074;
+  --line: #ddd6c8;
+  --accent: #3b4cc0;
+  --accent-ink: #ffffff;
+  --accent-soft: #e6e9fb;
+  --found: #0f766e;
+  --found-soft: #dcf3ef;
+  --none: #7a5b12;
+  --none-soft: #f6ecd2;
+  --error: #b3261e;
+  --error-soft: #fbe4e2;
+
+  --radius: 12px;
+  --radius-small: 8px;
+  --shadow: 0 1px 2px rgb(29 36 51 / 6%), 0 8px 24px rgb(29 36 51 / 6%);
+  --font: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #14171f;
+    --surface: #1c202b;
+    --surface-soft: #242937;
+    --ink: #eceef4;
+    --ink-soft: #a4abbd;
+    --line: #343a4b;
+    --accent: #8f9cf5;
+    --accent-ink: #11142a;
+    --accent-soft: #272d52;
+    --found: #5fd0c2;
+    --found-soft: #17352f;
+    --none: #e3c26b;
+    --none-soft: #3a311a;
+    --error: #f2928b;
+    --error-soft: #40201e;
+    --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 25%);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* hidden 속성이 아래의 display 지정에 밀리지 않게 한다. 화면 전환이 이 속성 하나로 이뤄진다. */
+[hidden] {
+  display: none !important;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.65;
+  word-break: keep-all; /* 한글이 낱말 중간에서 줄바꿈되지 않게 */
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--accent);
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip-link {
+  position: absolute;
+  top: -100px;
+  left: 16px;
+  z-index: 10;
+  padding: 8px 14px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: var(--radius-small);
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+/* --- 머리와 바닥 ------------------------------------------------------------- */
+
+.site-header,
+main,
+.site-footer {
+  width: min(100% - 32px, 760px);
+  margin-inline: auto;
+}
+
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-block: 18px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 0.94rem;
+}
+
+.site-nav a {
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+
+.site-nav a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.site-footer {
+  margin-top: 56px;
+  padding-block: 24px 40px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+}
+
+.noscript {
+  width: min(100% - 32px, 760px);
+  margin: 16px auto;
+  padding: 12px 16px;
+  background: var(--error-soft);
+  color: var(--error);
+  border-radius: var(--radius-small);
+}
+
+/* --- 첫머리 ------------------------------------------------------------------ */
+
+.hero {
+  padding-block: 28px 24px;
+  text-align: center;
+}
+
+.eyebrow {
+  display: inline-block;
+  margin-bottom: 14px;
+  padding: 3px 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 999px;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+h1 {
+  font-size: clamp(1.6rem, 5vw, 2.3rem);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+
+.lead {
+  max-width: 34em;
+  margin: 14px auto 0;
+  color: var(--ink-soft);
+  font-size: 1.05rem;
+}
+
+/* --- 확인 영역 --------------------------------------------------------------- */
+
+.panel {
+  padding: clamp(16px, 4vw, 28px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 4px);
+  box-shadow: var(--shadow);
+}
+
+.view {
+  display: grid;
+  gap: 18px;
+}
+
+.dropzone {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 36px 16px 30px;
+  background: var(--surface-soft);
+  border: 2px dashed var(--line);
+  border-radius: var(--radius);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.dropzone:hover,
+.dropzone.is-dragging {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.dropzone-icon {
+  color: var(--accent);
+}
+
+.dropzone-title {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.dropzone-or,
+.dropzone-hint {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.dropzone-hint {
+  margin-top: 6px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 20px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s, background-color 0.15s;
+}
+
+.button-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.button-primary:hover {
+  filter: brightness(1.1);
+}
+
+.button-quiet {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.button-quiet:hover {
+  background: var(--surface-soft);
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.view > .button {
+  justify-self: start;
+}
+
+.alert {
+  padding: 10px 14px;
+  background: var(--error-soft);
+  color: var(--error);
+  border-radius: var(--radius-small);
+  font-weight: 600;
+}
+
+.note {
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  text-align: center;
+}
+
+.examples {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.examples-title {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.examples-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+/* --- 파일 한 줄 -------------------------------------------------------------- */
+
+.file-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  background: var(--surface-soft);
+  border-radius: var(--radius);
+}
+
+.thumb {
+  flex: none;
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: var(--radius-small);
+  background: var(--line);
+}
+
+.file-text {
+  min-width: 0;
+}
+
+.file-name {
+  font-weight: 600;
+}
+
+.file-meta {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+/* --- 확인 중 ----------------------------------------------------------------- */
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.progress-text {
+  font-weight: 600;
+}
+
+.spinner {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 3px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.88rem;
+}
+
+.steps li {
+  padding: 3px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-soft);
+}
+
+.steps li[data-state="current"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.steps li[data-state="done"] {
+  background: var(--found-soft);
+  border-color: transparent;
+  color: var(--found);
+}
+
+.steps li[data-state="done"]::before {
+  content: "✓ ";
+}
+
+/* --- 결과 -------------------------------------------------------------------- */
+
+.badge {
+  padding: 8px 14px;
+  background: var(--none-soft);
+  color: var(--none);
+  border-radius: var(--radius-small);
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.verdict-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+}
+
+.verdict-title {
+  font-size: 1.35rem;
+  line-height: 1.35;
+}
+
+.verdict-title:focus {
+  outline: none; /* 화면이 바뀌었음을 읽어 주려고 초점을 옮길 뿐, 누르는 요소가 아니다 */
+}
+
+.verdict-summary {
+  margin-top: 4px;
+  color: var(--ink-soft);
+}
+
+.verdict[data-tone="found"] .verdict-icon {
+  background: var(--found-soft);
+  color: var(--found);
+}
+
+.verdict[data-tone="found"] .verdict-title {
+  color: var(--found);
+}
+
+.verdict[data-tone="none"] .verdict-icon {
+  background: var(--none-soft);
+  color: var(--none);
+}
+
+.verdict[data-tone="found"] .icon-none,
+.verdict[data-tone="none"] .icon-found {
+  display: none;
+}
+
+.verdict-error .verdict-icon {
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+.meter-block {
+  display: grid;
+  gap: 6px;
+}
+
+.meter-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.94rem;
+}
+
+.meter {
+  position: relative;
+  height: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.meter-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: var(--none);
+  border-radius: 999px;
+}
+
+.meter[data-tone="found"] .meter-fill {
+  background: var(--found);
+}
+
+.meter-tick {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  width: 2px;
+  background: var(--ink);
+}
+
+.meter-caption {
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+
+.details {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+summary {
+  padding: 12px 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rows {
+  display: grid;
+  grid-template-columns: minmax(8em, max-content) 1fr;
+  gap: 10px 18px;
+  margin: 0;
+  padding: 4px 16px 16px;
+  font-size: 0.94rem;
+}
+
+.rows dt {
+  color: var(--ink-soft);
+}
+
+.rows dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.rows small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+
+/* --- 설명과 자주 묻는 질문 ---------------------------------------------------- */
+
+.section {
+  margin-top: 56px;
+}
+
+.section h2 {
+  margin-bottom: 18px;
+  font-size: 1.3rem;
+}
+
+.how-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.how-list li {
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.how-number {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 50%;
+  font-weight: 700;
+}
+
+.how-list h3 {
+  margin-bottom: 4px;
+  font-size: 1.02rem;
+}
+
+.how-list p {
+  color: var(--ink-soft);
+  font-size: 0.94rem;
+}
+
+.faq {
+  display: grid;
+  gap: 10px;
+}
+
+.faq details {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.faq p {
+  padding: 0 16px 14px;
+  color: var(--ink-soft);
+}
+
+@media (max-width: 480px) {
+  .rows {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .rows dd {
+    margin-bottom: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .spinner {
+    animation-duration: 3s;
+  }
+
+  .dropzone,
+  .button {
+    transition: none;
+  }
+}
